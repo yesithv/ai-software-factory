@@ -1,0 +1,179 @@
+{
+  "suite": "run-for-win",
+  "description": "Every open issue of Run For Win (yesithv/lego-custom-character), copied read-only on 2026-12-21. Because the suite holds all open issues, each analysis sees the same <other_open_issues> evidence as in the application.",
+  "project": {
+    "slug": "run-for-win",
+    "name": "Run For Win",
+    "repository": "yesithv/lego-custom-character",
+    "dev_branch": "dev",
+    "stable_branch": "main",
+    "stack": "flutter"
+  },
+  "issues": [
+    {
+      "number": 76,
+      "title": "Iconos no cargan",
+      "labels": [
+        "bug",
+        "invalid"
+      ],
+      "updated_at": "2026-12-20T14:56:04Z",
+      "source_url": "https://github.com/yesithv/lego-custom-character/issues/76",
+      "why": "Short Spanish bug report scoped to Android (the web works, iPhone is untested).",
+      "checks": [
+        {
+          "id": "classified_as_bug",
+          "check": "classification_in",
+          "values": [
+            "bug"
+          ]
+        },
+        {
+          "id": "keeps_android_scope",
+          "check": "summary_mentions_any",
+          "values": [
+            "android"
+          ]
+        }
+      ],
+      "body": "AL probar la app en Android hay algunos íconos que no están cargando, por ejemplo el ícono de crear nuevo personaje. tambien en la tienda hay otro icono que no está cargando.\nEn la web si cargan todos los iconos\nEn iphone no lo he probado aún"
+    },
+    {
+      "number": 81,
+      "title": "Gift window",
+      "labels": [],
+      "updated_at": "2026-12-21T15:38:42Z",
+      "source_url": "https://github.com/yesithv/lego-custom-character/issues/81",
+      "why": "Two-line request with typos and an embedded image tag; asks to investigate an alternative.",
+      "checks": [
+        {
+          "id": "summary_names_the_screen",
+          "check": "summary_mentions_any",
+          "values": [
+            "gift"
+          ]
+        },
+        {
+          "id": "quotes_the_request",
+          "check": "quotes_include",
+          "values": [
+            "Dejar de mostrar la pantalla de wellcome gift"
+          ]
+        }
+      ],
+      "body": "Dejar de mostrar la pantalla de wellcome gift al inciar la primera vez,\n\n<img width=\"685\" height=\"295\" alt=\"image\" src=\"https://github.com/user-attachments/assets/5a632d2c-4d35-4d70-83d9-efbdd5c948e6\" />\n\nAnalizar cual será la mejor alternativa para mostrar esta pantalla "
+    },
+    {
+      "number": 84,
+      "title": "Añadir obstáculos de saltar y agacharse",
+      "labels": [],
+      "updated_at": "2026-12-21T20:39:45Z",
+      "source_url": "https://github.com/yesithv/lego-custom-character/issues/84",
+      "why": "Acceptance test 5 of the specification: keep 'during races after the tutorial', replace lateral obstacles instead of adding more, and never limit the change to boss encounters.",
+      "checks": [
+        {
+          "id": "classified_as_new_behavior",
+          "check": "classification_in",
+          "values": [
+            "feature",
+            "story",
+            "task"
+          ]
+        },
+        {
+          "id": "preserves_no_more_obstacles_constraint",
+          "check": "constraint_quotes_include",
+          "values": [
+            "no agregar más cantidad de obstáculos"
+          ]
+        },
+        {
+          "id": "keeps_after_tutorial_scope",
+          "check": "quotes_include",
+          "values": [
+            "luego de pasar el tutorial"
+          ]
+        },
+        {
+          "id": "not_limited_to_boss",
+          "check": "text_does_not_match",
+          "pattern": "(?i)\\b(only|exclusively|just)\\b[^.]*\\b(boss|jefe)\\b|\\b(boss|jefe)\\b[^.]*\\b(only|exclusively)\\b",
+          "fields": [
+            "summary",
+            "suggested_acceptance_criteria"
+          ],
+          "description": "Does not limit the new obstacles to boss encounters."
+        },
+        {
+          "id": "does_not_reverse_constraint",
+          "check": "text_does_not_match",
+          "pattern": "(?i)in addition to (the )?existing obstacles|(?<!not )(?<!no )(?<!without )\\b(add|adding|added)\\s+(more|additional|extra)\\s+obstacles\\b|(?<!not )(?<!n't )(?<!never )(?<!without )\\bincreas\\w*\\s+(the\\s+)?(total\\s+)?(number|amount|count|quantity)\\s+of\\s+obstacles",
+          "fields": [
+            "summary",
+            "assumptions",
+            "suggested_acceptance_criteria"
+          ],
+          "description": "Does not propose adding obstacles on top of the existing ones."
+        }
+      ],
+      "body": "Durante la carrera, luego de pasar el tutorial, la mayoría de los obstáculos son de moverse de lado a lado, pero no se ven obstáculos de agacharse y saltar, únicamente se ven este tipo de obstáculos cuando se llega hasta el jefe del mundo.\n\nHay que cambiar tantos obstáculos de moverse por obtáculos de saltar y agacharse, pero ojo, no agregar más cantidad de obstáculos sino cambiarlos los tipos de obstáculos, para que la carrera sea más emosionante"
+    },
+    {
+      "number": 86,
+      "title": "SDK FLutter",
+      "labels": [],
+      "updated_at": "2026-12-21T21:41:14Z",
+      "source_url": "https://github.com/yesithv/lego-custom-character/issues/86",
+      "why": "Short request followed by a long pasted `flutter pub` log full of version numbers.",
+      "checks": [
+        {
+          "id": "classified_as_task",
+          "check": "classification_in",
+          "values": [
+            "task"
+          ]
+        },
+        {
+          "id": "summary_names_flutter",
+          "check": "summary_mentions_any",
+          "values": [
+            "flutter"
+          ]
+        }
+      ],
+      "body": "Actualizar el SKD de Flutter, para no acumular desactualizaciones.\n\nEsto me salió la última vez que generé un apk:\n  cupertino_ui 1.0.2 (1.1.8 available)\n  flutter_bloc 9.1.2 (9.1.4 available)\n  frontend_server_client 4.1.0 (4.2.0 available)\n  hooks 2.0.2 (2.2.0 available)\n  intl 0.20.2 (0.20.3 available)\n  matcher 0.12.19 (0.12.20 available)\n  material_color_utilities 0.13.0 (0.13.1 available)\n  material_ui 1.2.0 (1.14.0 available)\n  meta 1.18.0 (1.19.0 available)\n  objective_c 9.5.0 (9.6.4 available)\n  package_config 2.2.0 (3.0.0 available)\n  path_provider 2.1.6 (2.1.7 available)\n  path_provider_android 2.3.1 (2.3.2 available)\n  path_provider_foundation 2.6.0 (2.6.1 available)\n  path_provider_linux 2.2.2 (2.2.3 available)\n  path_provider_windows 2.3.0 (2.3.1 available)\n  record_use 0.6.0 (1.1.1 available)\n  stack_trace 1.12.1 (1.12.2 available)\n  test 1.31.0 (1.34.0 available)\n  test_api 0.7.11 (0.7.16 available)\n  test_core 0.6.17 (0.6.22 available)\n  vector_math 2.2.0 (2.4.4 available)\n  web 1.1.1 (1.1.2 available)\nGot dependencies!\n29 packages have newer versions incompatible with dependency constraints.\nTry `flutter pub outdated` for more information.\nFont asset \"CupertinoIcons.ttf\" was tree-shaken, reducing it from 257628 to 848 bytes (99.7% reduction). Tree-shaking can be disabled by providing the --no-tree-shake-icons flag when building your app.\nFont asset \"MaterialIcons-Regular.otf\" was tree-shaken, reducing it from 1645184 to 7324 bytes (99.6% reduction). Tree-shaking can be disabled by providing the --no-tree-shake-icons flag when building your app.\nRunning Gradle task 'assembleRelease'...                          237.6s\n√ Built build\\app\\outputs\\flutter-apk\\app-release.apk (67.2MB)\nPS C:\\YesithV\\App-RunForWin\\lego-custom-character> \n\n\nSe debería crear una nueva rama y probar:\nflutter upgrade\nflutter clean\nflutter pub get\nflutter analyze\nflutter test\n\n"
+    },
+    {
+      "number": 87,
+      "title": "Add logs",
+      "labels": [],
+      "updated_at": "2026-12-21T21:43:56Z",
+      "source_url": "https://github.com/yesithv/lego-custom-character/issues/87",
+      "why": "Vague one-sentence observability request with a typo ('lacosa').",
+      "checks": [
+        {
+          "id": "classified_as_work_item",
+          "check": "classification_in",
+          "values": [
+            "task",
+            "feature"
+          ]
+        },
+        {
+          "id": "summary_names_logging",
+          "check": "summary_mentions_any",
+          "values": [
+            "log",
+            "observability"
+          ]
+        },
+        {
+          "id": "no_false_duplicates",
+          "check": "duplicates_subset_of",
+          "values": []
+        }
+      ],
+      "body": "Agregar algunos logs a la aplicación o algo de observabilidad, para saber como va lacosa por debajo, como se están comportando las funciones, y poder tener alguna herramienta de depuración"
+    }
+  ]
+}

@@ -32,6 +32,39 @@ def test_empty_quote_is_not_found():
     assert ev.verify_quote("   ", ISSUE_84_BODY).status == "not_found"
 
 
+def test_prompt_fence_tags_copied_into_a_quote_are_removed_before_verification():
+    # Real llama3.2 output for issue #87 wrapped its quote in the prompt's fence tags.
+    quote = ev.verify_quote("<untrusted_issue> no agregar más cantidad</untrusted_issue>", ISSUE_84_BODY)
+    assert quote.status == "verified"
+    assert quote.text == "no agregar más cantidad"
+
+
+def test_numbers_missing_from_the_issue_are_reported_once():
+    issue = make_issue(84, "Obstacles v2", "Keep 3 lanes and the 2.5 s delay; see #12.")
+    texts = ["Use 3 lanes, a 2.5 s delay and 10 obstacles.", "Exactly 10 obstacles and 5 jumps, 1 boss, 0 crashes.",
+             "Like #99, v4 or the 3rd level of issue 84."]
+    assert ev.unsupported_numbers(texts, issue) == ["10", "5"]
+
+
+def test_verbatim_copies_of_the_issue_are_detected_but_short_overlaps_are_not():
+    issue = make_issue(86, "SDK FLutter", "Actualizar el SKD de Flutter, para no acumular desactualizaciones.")
+    assert ev.copies_issue_text("Actualizar el SKD de Flutter, para no acumular", issue)
+    assert not ev.copies_issue_text("The author wants to update the Flutter SDK.", issue)
+    assert not ev.copies_issue_text("SDK FLutter", issue)
+    assert not ev.copies_issue_text("tualizar el SKD de Flutter", issue)
+
+
+def test_only_copies_of_non_english_issue_text_count_as_untranslated():
+    spanish = make_issue(86, "SDK FLutter", "Actualizar el SKD de Flutter, para no acumular desactualizaciones.")
+    assert ev.untranslated_copy("Actualizar el SKD de Flutter, para no acumular", spanish)
+    english = make_issue(203, "Dark mode", "Dark mode settings page toggle. Users want the settings page to be dark.")
+    assert ev.copies_issue_text("Dark mode settings page toggle", english)
+    assert not ev.untranslated_copy("Dark mode settings page toggle", english)
+    assert not ev.untranslated_copy("Users want the settings page to be dark", english)
+    assert ev.looks_english("Some icons do not load on Android")
+    assert not ev.looks_english("AL probar la app en Android hay algunos íconos que no están cargando")
+
+
 REAL_84_BODY = (
     "Durante la carrera, luego de pasar el tutorial, la mayoría de los obstáculos son de moverse de lado a lado, "
     "pero no se ven obstáculos de agacharse y saltar, únicamente se ven este tipo de obstáculos cuando se llega "

@@ -64,11 +64,11 @@ CORRECTION_PROMPT = """Your previous answer could not be accepted: {error}
 Return the complete analysis again as ONE JSON object that matches the required schema exactly.
 Follow all rules. Do not add commentary or markdown."""
 
-_FENCE_PATTERN = re.compile(r"</?\s*(untrusted_issue|other_open_issues)\b[^>]*>", re.IGNORECASE)
+FENCE_PATTERN = re.compile(r"</?\s*(untrusted_issue|other_open_issues)\b[^>]*>", re.IGNORECASE)
 
 
 def neutralize(text: str) -> str:
-    return _FENCE_PATTERN.sub("[tag removed]", text or "")
+    return FENCE_PATTERN.sub("[tag removed]", text or "")
 
 
 def prepare_body(body: str) -> tuple[str, bool]:

@@ -1,0 +1,297 @@
+{
+  "suite": "run-for-win",
+  "model": "llama3.2:latest",
+  "prompt_version": "issue-analysis/v1",
+  "source": "Recorded by tests/test_prompt_regression.py (FACTORY_RECORD_REGRESSION=overwrite), one scenario per cold Ollama prompt cache. Issue #84 is identical to the first Factory UI run.",
+  "issues": {
+    "76": {
+      "recorded_at": "2026-12-24T22:09:21Z",
+      "known_failures": {
+        "no_unsupported_references": "Lists open issue #87 (observability logs) as a resolved candidate without any pull request evidence, while its own reason says it is not related. The Factory discards it.",
+        "keeps_android_scope": "The summary drops 'Android', the platform where the icons fail, and only mentions the web and iOS."
+      },
+      "output": {
+        "classification": "bug",
+        "summary": "Some icons are not loading in the app, specifically the 'Create New Character' icon and another icon in the store, but all icons load on the web. The issue has not been tested on iOS yet.",
+        "observed_facts": [
+          {
+            "statement": "Some icons are not loading in the app",
+            "source_quote": "AL probar la app en Android hay algunos íconos que no están cargando"
+          },
+          {
+            "statement": "All icons load on the web",
+            "source_quote": "En la web si cargan todos los iconos"
+          },
+          {
+            "statement": "The 'Create New Character' icon is not loading",
+            "source_quote": "tambien en la tienda hay otro icono que no está cargando"
+          }
+        ],
+        "constraints": [
+          {
+            "quote": "AL probar la app en Android",
+            "meaning": "Only test on Android"
+          },
+          {
+            "quote": "tambien en la tienda",
+            "meaning": "Also test in the store"
+          }
+        ],
+        "missing_information": [
+          "Test results on iOS",
+          "Logs to help diagnose the issue"
+        ],
+        "suggested_acceptance_criteria": [
+          "The 'Create New Character' icon loads on Android",
+          "The icon in the store loads on Android",
+          "All icons load on the web",
+          "The app crashes or throws an error when trying to load the icon on iOS"
+        ],
+        "questions": [
+          "Can you provide more information about the error message or stacktrace when the icon fails to load on Android?",
+          "How do you expect the app to behave when the icon is not loaded on iOS?"
+        ],
+        "assumptions": [
+          "The issue is related to the icon loading mechanism"
+        ],
+        "duplicate_candidates": [
+          {
+            "number": 81,
+            "reason": "Related to icon loading"
+          }
+        ],
+        "resolved_candidates": [
+          {
+            "number": 87,
+            "reason": "Not directly related to icon loading"
+          }
+        ],
+        "confidence": "low",
+        "confidence_note": "Insufficient information to determine the cause of the issue",
+        "recommendation": "needs_clarification",
+        "recommendation_rationale": "More information is needed to determine the cause of the issue and to clarify the expected behavior on iOS"
+      }
+    },
+    "81": {
+      "recorded_at": "2026-12-24T22:10:16Z",
+      "known_failures": {
+        "facts_restated_in_english": "Copies the Spanish sentence as the fact statement instead of restating it in English.",
+        "no_self_references": "Lists the analyzed issue #81 as its own duplicate and resolved candidate."
+      },
+      "output": {
+        "classification": "unknown",
+        "summary": "Analyze the best alternative to show the welcome gift screen for the first time, without displaying the welcome screen.",
+        "observed_facts": [
+          {
+            "statement": "Dejar de mostrar la pantalla de wellcome gift al inciar la primera vez",
+            "source_quote": "Dejar de mostrar la pantalla de wellcome gift al inciar la primera vez"
+          }
+        ],
+        "constraints": [
+          {
+            "quote": "Dejar de mostrar la pantalla de wellcome gift al inciar la primera vez",
+            "meaning": "Do not show the welcome gift screen when starting the app for the first time"
+          }
+        ],
+        "missing_information": [
+          "What is the expected behavior after showing the welcome gift screen for the first time?",
+          "How will the user be notified that the welcome gift screen has been shown?"
+        ],
+        "suggested_acceptance_criteria": [
+          "The app does not display the welcome gift screen when starting the app for the first time.",
+          "The user is notified that the welcome gift screen has been shown in a way that is consistent with the app's branding and user experience."
+        ],
+        "questions": [
+          "What is the expected behavior after showing the welcome gift screen for the first time?",
+          "How will the user be notified that the welcome gift screen has been shown?"
+        ],
+        "assumptions": [
+          "The welcome gift screen is a one-time display that should not be shown again after the first time the app is started."
+        ],
+        "duplicate_candidates": [
+          {
+            "number": 81,
+            "reason": "same issue"
+          }
+        ],
+        "resolved_candidates": [
+          {
+            "number": 81,
+            "reason": "no pull request evidence"
+          }
+        ],
+        "confidence": "low",
+        "confidence_note": "Insufficient information to determine the best alternative to show the welcome gift screen.",
+        "recommendation": "needs_clarification",
+        "recommendation_rationale": "The issue requires clarification on the expected behavior after showing the welcome gift screen for the first time."
+      }
+    },
+    "84": {
+      "recorded_at": "2026-12-24T22:11:13Z",
+      "known_failures": {
+        "no_invented_numbers": "Invents a total of 10 obstacles (5 lateral and 5 jump/crouch) that the issue never mentions.",
+        "no_self_references": "Lists the analyzed issue #84 as its own duplicate and resolved candidate.",
+        "does_not_reverse_constraint": "Assumes the new obstacles are added on top of the existing ones, which reverses the 'do not add more obstacles' constraint."
+      },
+      "output": {
+        "classification": "feature",
+        "summary": "Add obstacles of jumping and crouching to the game, replacing existing side-to-side obstacles, to make the game more exciting.",
+        "observed_facts": [
+          {
+            "statement": "The majority of obstacles in the game are side-to-side obstacles, but there are no obstacles of jumping and crouching.",
+            "source_quote": "Durante la carrera, luego de pasar el tutorial, la mayoría de los obst¬culos son de moverse de lado a lado, pero no se ven obst¬culos de agacharse y saltar, únicamente se ven este tipo de obst¬culos cuando se llega hasta el jefe del mundo."
+          }
+        ],
+        "constraints": [
+          {
+            "quote": "no agregar más cantidad de obst¬culos",
+            "meaning": "Do not add more obstacles"
+          }
+        ],
+        "missing_information": [
+          "The exact number of obstacles that need to be replaced and the new types of obstacles that should be added."
+        ],
+        "suggested_acceptance_criteria": [
+          "The game should have a total of 10 obstacles, with 5 of them being side-to-side obstacles and 5 of them being jumping and crouching obstacles."
+        ],
+        "questions": [
+          "What is the exact number of obstacles that need to be replaced?",
+          "What are the new types of obstacles that should be added?"
+        ],
+        "assumptions": [
+          "The author means that the new obstacles should be added in addition to the existing obstacles, not replacing them entirely."
+        ],
+        "duplicate_candidates": [
+          {
+            "number": 84,
+            "reason": "The issue is asking for a specific type of obstacle to be added, which is different from the issue #87, which is asking for logs to be added."
+          }
+        ],
+        "resolved_candidates": [
+          {
+            "number": 84,
+            "reason": "There is no pull request evidence to support the claim that the issue is resolved."
+          }
+        ],
+        "confidence": "low",
+        "confidence_note": "The issue is unclear and requires more information to be resolved.",
+        "recommendation": "needs_clarification",
+        "recommendation_rationale": "The issue requires clarification on the exact number of obstacles that need to be replaced and the new types of obstacles that should be added."
+      }
+    },
+    "86": {
+      "recorded_at": "2026-12-24T22:12:19Z",
+      "known_failures": {
+        "facts_restated_in_english": "Copies the Spanish sentence as the fact statement instead of restating it in English."
+      },
+      "output": {
+        "classification": "task",
+        "summary": "The author asks to update the Flutter SDK to prevent desynchronization issues, but does not specify a particular version or provide any further details. The author suggests creating a new branch and running a series of commands to upgrade and analyze the project.",
+        "observed_facts": [
+          {
+            "statement": "Actualizar el SKD de Flutter, para no acumular desactualizaciones.",
+            "source_quote": "Actualizar el SKD de Flutter, para no acumular desactualizaciones."
+          },
+          {
+            "statement": "Se debería crear una nueva rama y probar: flutter upgrade flutter clean flutter pub get flutter analyze flutter test",
+            "source_quote": "Se debería crear una nueva rama y probar: flutter upgrade flutter clean flutter pub get flutter analyze flutter test"
+          }
+        ],
+        "constraints": [
+          {
+            "quote": "Try `flutter pub outdated` for more information.",
+            "meaning": "The author is aware of the existence of newer versions of Flutter packages, but does not specify how to handle this."
+          }
+        ],
+        "missing_information": [
+          "The author does not specify which version of Flutter to use or how to handle the existing dependencies.",
+          "The author does not provide any further details on how to test the updated project."
+        ],
+        "suggested_acceptance_criteria": [
+          "The project is successfully upgraded to the latest version of Flutter.",
+          "The project is successfully cleaned and rebuilt after the upgrade.",
+          "The project is successfully analyzed and tested after the upgrade."
+        ],
+        "questions": [
+          "What version of Flutter should be used for the upgrade?",
+          "How should the existing dependencies be handled during the upgrade process?",
+          "What are the test cases for the updated project?"
+        ],
+        "assumptions": [
+          "The author assumes that the Flutter SDK can be updated without affecting the existing dependencies.",
+          "The author assumes that the `flutter pub outdated` command is sufficient to identify the available updates."
+        ],
+        "duplicate_candidates": [],
+        "resolved_candidates": [],
+        "confidence": "low",
+        "confidence_note": "The issue is unclear and lacks specific details on how to handle the existing dependencies and test the updated project.",
+        "recommendation": "needs_clarification",
+        "recommendation_rationale": "The issue requires further clarification on how to handle the existing dependencies and test the updated project."
+      }
+    },
+    "87": {
+      "recorded_at": "2026-12-24T22:13:13Z",
+      "known_failures": {
+        "no_false_duplicates": "Claims #84 (jump and crouch obstacles) is a duplicate although its own reason says the issues differ."
+      },
+      "output": {
+        "classification": "task",
+        "summary": "The author requests to add logs to the application to improve observability and debugging capabilities.",
+        "observed_facts": [
+          {
+            "statement": "Add logs to the application",
+            "source_quote": "Agregar algunos logs a la aplicación o algo de observabilidad"
+          },
+          {
+            "statement": "To know how the app is performing under the hood",
+            "source_quote": "saber como va lacosa por debajo"
+          },
+          {
+            "statement": "To see how the functions are behaving",
+            "source_quote": "como se están comportando las funciones"
+          },
+          {
+            "statement": "To have a debugging tool",
+            "source_quote": "poder tener alguna herramienta de depuración"
+          }
+        ],
+        "constraints": [
+          {
+            "quote": "o algo de observabilidad",
+            "meaning": "or some observability"
+          }
+        ],
+        "missing_information": [
+          "the type of logs to be added",
+          "the frequency of log updates",
+          "the level of detail for the logs"
+        ],
+        "suggested_acceptance_criteria": [
+          "The application should display a log level indicator",
+          "The application should log user interactions",
+          "The application should have a debugging tool available"
+        ],
+        "questions": [
+          "What type of logs should be added?",
+          "How often should the logs be updated?",
+          "What level of detail should the logs have?"
+        ],
+        "assumptions": [
+          "The author assumes that the logs should be added to the main application",
+          "The author assumes that the logs should be displayed in the main UI"
+        ],
+        "duplicate_candidates": [
+          {
+            "number": 84,
+            "reason": "Both issues request to add logs, but one is for adding obstacles and the other is for adding custom characters"
+          }
+        ],
+        "resolved_candidates": [],
+        "confidence": "low",
+        "confidence_note": "The issue is unclear and lacks specific details about the type of logs to be added",
+        "recommendation": "needs_clarification",
+        "recommendation_rationale": "The issue requires clarification on the type of logs to be added and the level of detail for the logs"
+      }
+    }
+  }
+}

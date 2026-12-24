@@ -159,6 +159,18 @@ class AnalysisService:
                             "be found in the issue text. Check the original issue before relying on them.")
         if not constraints:
             warnings.append("The model reported no explicit constraints. Read the original issue for limitations.")
+        copied = sum(1 for fact in analysis.observed_facts if ev.untranslated_copy(fact.statement, issue))
+        if copied:
+            warnings.append(f"{copied} observed fact{' repeats' if copied == 1 else 's repeat'} the issue text word "
+                            "for word instead of restating it in English. Rely on the quoted original text.")
+        numbers = ev.unsupported_numbers(
+            [analysis.summary, *(fact.statement for fact in analysis.observed_facts),
+             *(constraint.meaning for constraint in analysis.constraints), *analysis.suggested_acceptance_criteria],
+            issue,
+        )
+        if numbers:
+            warnings.append(f"The analysis uses numbers that do not appear in the issue ({', '.join(numbers[:5])}). "
+                            "Treat them as AI assumptions and confirm them with the issue author.")
         mentions = ev.unverified_mentions(analysis, issue, [other.number for other in evidence_issues])
         if mentions:
             listed = ", ".join(f"#{n}" for n in mentions)

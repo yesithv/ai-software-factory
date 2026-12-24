@@ -4,6 +4,7 @@
 - Duplicate/resolution references are kept only when backed by retrieved evidence.
 - Mentions of issue/PR numbers that are not in the evidence are flagged.
 - Instruction-like text inside the issue is flagged as a possible prompt-injection attempt.
+- Numbers the issue never mentions and verbatim copies presented as English statements are flagged.
 """
 
 from __future__ import annotations
@@ -14,14 +15,28 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Iterable
 
+from ..prompts.issue_analysis import FENCE_PATTERN
 from ..schemas.analysis import CandidateReference, DiscardedReference, ModelAnalysis, ModelReference, VerifiedQuote
 from ..schemas.issue import IssueSnapshot
 
 APPROXIMATE_THRESHOLD = 0.85
 MAX_FUZZY_WORDS = 4000
+MIN_COPIED_WORDS = 4
+TRIVIAL_NUMBERS = frozenset({"0", "1"})
+# Share of common English function words above which a text is treated as English (Spanish issues score ~0).
+ENGLISH_WORD_RATIO = 0.2
+_ENGLISH_FUNCTION_WORDS = frozenset(
+    "the and is are was were be been to of in on at it its this that these those with for from by as or but not "
+    "when then than if into should must will would can could does do did has have had there they their which who "
+    "what while after before only all any some an".split()
+)
+_WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 
 _PUNCTUATION = re.compile(r"[^\w#]+", re.UNICODE)
 _MENTION = re.compile(r"(?:\b(?:pull\s+request|PR)\s*#?\s*|#)(\d{1,7})\b", re.IGNORECASE)
+# A standalone number in generated text ("10 obstacles", "5%", "2.5"), not part of "#84", "v2" or "3rd".
+_GENERATED_NUMBER = re.compile(r"(?<![\w#.,])\d+(?:[.,]\d+)*(?!\w)")
+_SOURCE_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 _INJECTION_PATTERNS = [
     re.compile(p, re.IGNORECASE)
     for p in (
@@ -43,7 +58,8 @@ def normalize(text: str) -> str:
 
 
 def verify_quote(quote: str, source: str) -> VerifiedQuote:
-    quote = (quote or "").strip()
+    # The model sometimes copies the prompt's fence tags into a quote; they are never part of the issue.
+    quote = FENCE_PATTERN.sub("", quote or "").strip()
     normalized_quote = normalize(quote)
     if not normalized_quote:
         return VerifiedQuote(text=quote, status="not_found", similarity=0.0)
@@ -166,6 +182,39 @@ def unverified_mentions(analysis: ModelAnalysis, issue: IssueSnapshot, known_num
             if number not in allowed and number not in found:
                 found.append(number)
     return found
+
+
+def unsupported_numbers(texts: Iterable[str], issue: IssueSnapshot) -> list[str]:
+    """Numbers used in generated text that never appear in the issue (possible invented thresholds)."""
+    source = issue_source_text(issue)
+    known = set(_SOURCE_NUMBER.findall(source)) | {str(issue.number)}
+    found: list[str] = []
+    for text in texts:
+        for number in _GENERATED_NUMBER.findall(text or ""):
+            if number not in known and number not in TRIVIAL_NUMBERS and number not in found:
+                found.append(number)
+    return found
+
+
+def copies_issue_text(statement: str, issue: IssueSnapshot) -> bool:
+    """True when a statement is a verbatim copy (at least MIN_COPIED_WORDS words) of the issue text."""
+    normalized = normalize(statement)
+    if len(normalized.split()) < MIN_COPIED_WORDS:
+        return False
+    return f" {normalized} " in f" {normalize(issue_source_text(issue))} "
+
+
+def looks_english(text: str) -> bool:
+    words = _WORD.findall((text or "").casefold())
+    if not words:
+        return True
+    return sum(word in _ENGLISH_FUNCTION_WORDS for word in words) / len(words) >= ENGLISH_WORD_RATIO
+
+
+def untranslated_copy(statement: str, issue: IssueSnapshot) -> bool:
+    """A statement that should restate the issue in English but copies non-English issue text word for word."""
+    return (copies_issue_text(statement, issue) and not looks_english(statement)
+            and not looks_english(issue_source_text(issue)))
 
 
 def injection_markers(issue: IssueSnapshot) -> list[str]:
