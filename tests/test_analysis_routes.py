@@ -4,12 +4,7 @@ import re
 
 from app.domain.errors import LLMError
 from app.ports.llm import LLMHealth
-from tests.conftest import make_issue, set_csrf, valid_analysis
-
-
-def analyze(client, number=84):
-    token = set_csrf(client)
-    return client.post(f"/issues/{number}/analyze", data={"csrf_token": token})
+from tests.conftest import analyze, make_issue, set_csrf, valid_analysis
 
 
 def test_issue_without_analysis_offers_to_run_one(client):
@@ -29,9 +24,10 @@ def test_analyze_requires_csrf_token(client, fake_llm):
 def test_analyze_shows_structured_proposal_separated_from_the_issue(client, fake_github):
     response = analyze(client)
     assert response.status_code == 302
-    assert response.headers["Location"].endswith("/issues/84#analysis")
+    assert response.headers["Location"].endswith("/issues/84?run=1#analysis")
 
-    html = client.get("/issues/84").get_data(as_text=True)
+    html = client.get("/issues/84?run=1").get_data(as_text=True)
+    assert "Analysis of issue #84 queued as execution #1." in html
     assert "Analysis completed in" in html
     assert "Confirmed source: GitHub" in html
     for text in ("AI-generated", "Proposed", "Not approved", "Pending approval", "Approvals and scope decisions happen in GitHub",
@@ -80,7 +76,8 @@ def test_failed_analysis_shows_guidance_and_stores_nothing(client, fake_llm):
     response = analyze(client)
     assert response.status_code == 302
     html = client.get("/issues/84").get_data(as_text=True)
-    assert "The analysis failed: Could not connect to Ollama" in html
+    assert "The latest analysis failed" in html
+    assert "Could not connect to Ollama" in html
     assert "ollama serve" in html
     assert "LLM_UNAVAILABLE" in html
     assert "No analysis yet" in html
@@ -116,16 +113,16 @@ def test_issue_list_shows_analysis_status(client):
 
 def test_analyses_are_kept_per_project(client):
     analyze(client)
-    set_csrf(client)
     client.post("/projects/activate", data={"csrf_token": "test-csrf-token", "slug": "second"})
     html = client.get("/issues/5").get_data(as_text=True)
     assert "No analysis yet" in html
 
 
-def test_analyzing_unknown_issue_reports_not_found(client, fake_llm):
+def test_analyzing_unknown_issue_records_a_not_found_run(client, fake_llm):
     analyze(client, number=404)
-    html = client.get("/issues/84").get_data(as_text=True)
+    html = client.get("/executions/1").get_data(as_text=True)
     assert "GITHUB_NOT_FOUND" in html
+    assert "This execution failed" in html
     assert fake_llm.calls == []
 
 

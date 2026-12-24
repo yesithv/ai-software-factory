@@ -80,7 +80,7 @@ class AnalysisService:
 
         messages, truncated = prompt.build_messages(project, issue, evidence_issues)
         notify(f"Waiting for {self._llm.model}")
-        analysis, raw_output, attempts = self._generate(messages, context)
+        analysis, raw_output, attempts = self._generate(messages, context, notify)
 
         notify("Checking evidence")
         proposal = self._build_proposal(project, issue, analysis, evidence_issues, truncated, attempts, started)
@@ -102,11 +102,15 @@ class AnalysisService:
         others = [other for other in listing.issues if other.number != issue.number]
         return others[: prompt.MAX_EVIDENCE_ISSUES], None
 
-    def _generate(self, messages: list[ChatMessage], context: dict) -> tuple[ModelAnalysis, str, int]:
+    def _generate(self, messages: list[ChatMessage], context: dict,
+                  notify: ProgressCallback) -> tuple[ModelAnalysis, str, int]:
         conversation = list(messages)
         last_error = ""
         raw_output = ""
         for attempt in range(1, self._max_attempts + 1):
+            if attempt > 1:
+                notify(f"Asking {self._llm.model} to correct an invalid answer "
+                       f"(attempt {attempt} of {self._max_attempts})")
             response = self._llm.complete_json(conversation, self._schema)
             raw_output = response.content[:MAX_RAW_OUTPUT_CHARS]
             try:

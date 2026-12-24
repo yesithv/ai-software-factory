@@ -9,6 +9,7 @@
 </div>
 
 <form class="filters filters-runs card" method="get" action="{{ url_for('runs.index') }}">
+  {% if batch_id %}<input type="hidden" name="batch" value="{{ batch_id }}">{% endif %}
   <div class="field">
     <label for="state">State</label>
     <select id="state" name="state">
@@ -24,12 +25,19 @@
   </div>
   <div class="field-actions">
     <button class="btn btn-primary" type="submit">Apply filters</button>
-    {% if state_key or project_slug %}<a class="btn btn-ghost" href="{{ url_for('runs.index') }}">Clear</a>{% endif %}
+    {% if state_key or project_slug or batch_id %}<a class="btn btn-ghost" href="{{ url_for('runs.index') }}">Clear</a>{% endif %}
   </div>
 </form>
 
+{% if batch_id %}
+<div class="banner banner-info" role="status">
+  {{ ui.icon("info") }}
+  <p>Showing the executions of batch <code>{{ batch_id }}</code>. Analyses run one at a time, in the order shown by their execution numbers. <a href="{{ url_for('runs.index', state=state_key or None, project=project_slug or None) }}">Show all executions</a></p>
+</div>
+{% endif %}
+
 {% if not runs %}
-  {% if state_key or project_slug %}
+  {% if state_key or project_slug or batch_id %}
     {% call ui.empty_state("No matching executions", "No runs match these filters. Clear the filters to see the full history.") %}{% endcall %}
   {% else %}
     {% call ui.empty_state("No executions yet", "Open an issue and click Analyze issue. Every analysis is recorded here, including failures.") %}
@@ -60,7 +68,7 @@
           <div><span class="issue-number">#{{ run.issue_number }}</span> {{ run.issue_title or "" }}
           <span class="muted small cell-sub">{{ run.project_name }}</span></div>
         </td>
-        <td data-label="State">{{ ui.run_state_badge(run) }}</td>
+        <td data-label="State">{% if run.is_active %}{{ ui.run_status_inline(run, positions.get(run.id)) }}{% else %}{{ ui.run_state_badge(run) }}{% endif %}</td>
         <td data-label="Started"><span title="{{ (run.started_at or run.queued_at)|utc }}">{{ (run.started_at or run.queued_at)|reltime }}</span></td>
         <td data-label="Duration">{{ run.duration_ms|duration }}</td>
         <td data-label="Model"><code>{{ run.model }}</code></td>
@@ -69,8 +77,8 @@
             Proposal created{% if run.warnings_count %} · {{ run.warnings_count }} warning{{ "" if run.warnings_count == 1 else "s" }}{% endif %}
           {%- elif run.error_code -%}
             <code>{{ run.error_code }}</code>
-          {%- elif run.progress -%}
-            {{ run.progress }}
+          {%- elif run.is_active -%}
+            <span class="muted">Not available yet</span>
           {%- else -%}
             <span class="muted">—</span>
           {%- endif -%}
@@ -82,9 +90,9 @@
 </div>
 {% if pages > 1 %}
 <nav class="pagination" aria-label="Pagination">
-  {% if page > 1 %}<a class="btn btn-secondary btn-small" href="{{ url_for('runs.index', state=state_key or None, project=project_slug or None, page=page - 1) }}">Previous</a>{% endif %}
+  {% if page > 1 %}<a class="btn btn-secondary btn-small" href="{{ url_for('runs.index', state=state_key or None, project=project_slug or None, batch=batch_id or None, page=page - 1) }}">Previous</a>{% endif %}
   <span class="muted small">Page {{ page }} of {{ pages }}</span>
-  {% if page < pages %}<a class="btn btn-secondary btn-small" href="{{ url_for('runs.index', state=state_key or None, project=project_slug or None, page=page + 1) }}">Next</a>{% endif %}
+  {% if page < pages %}<a class="btn btn-secondary btn-small" href="{{ url_for('runs.index', state=state_key or None, project=project_slug or None, batch=batch_id or None, page=page + 1) }}">Next</a>{% endif %}
 </nav>
 {% endif %}
 {% endif %}

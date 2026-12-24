@@ -50,11 +50,14 @@ def test_prompt_fences_untrusted_issue_and_lists_only_same_repository_evidence(f
 
 def test_invalid_output_is_retried_with_a_correction(fake_github):
     llm = FakeLLMProvider(["this is not json", valid_analysis()])
-    outcome = run(fake_github, llm, max_attempts=2)
+    steps: list[str] = []
+    outcome = AnalysisService(fake_github, llm, max_attempts=2).analyze(PROJECT, 84, progress=steps.append)
     assert outcome.attempts == 2 and outcome.proposal.attempts == 2
     retry = llm.calls[1]
     assert retry[-2].role == "assistant" and retry[-2].content == "this is not json"
     assert retry[-1].role == "user" and "could not be accepted" in retry[-1].content
+    assert steps == ["Reading the issue from GitHub", "Waiting for fake-model:1b",
+                     "Asking fake-model:1b to correct an invalid answer (attempt 2 of 2)", "Checking evidence"]
 
 
 def test_invalid_output_after_all_attempts_keeps_raw_output(fake_github):

@@ -1,5 +1,19 @@
 {% extends "base.html" %}
 {% block title %}Dashboard{% endblock %}
+
+{% macro worker_status(worker) -%}
+{%- if worker.is_running -%}
+  <span class="status-dot status-ok" aria-hidden="true"></span>
+  <span><strong>Background worker</strong> — {% if worker.current_run %}Analyzing (execution #{{ worker.current_run }}){% else %}Idle{% endif %}{% if worker.pending %} · {{ worker.pending }} waiting{% endif %}</span>
+{%- elif worker.autostart -%}
+  <span class="status-dot status-unknown" aria-hidden="true"></span>
+  <span><strong>Background worker</strong> — Starts with the next analysis</span>
+{%- else -%}
+  <span class="status-dot status-error" aria-hidden="true"></span>
+  <span><strong>Background worker</strong> — Stopped</span>
+{%- endif -%}
+{%- endmacro %}
+
 {% block content %}
 <div class="page-header">
   <div>
@@ -9,6 +23,7 @@
   {% if project %}
   <div class="page-actions">
     <a class="btn btn-secondary" href="{{ url_for('issues.index', refresh=1) }}">{{ ui.icon("refresh") }}<span>Refresh issues</span></a>
+    <a class="btn btn-primary" href="{{ url_for('issues.index', analysis='pending', select='pending') }}">{{ ui.icon("spark") }}<span>Analyze issues</span></a>
   </div>
   {% endif %}
 </div>
@@ -39,12 +54,12 @@
     <div class="card-header"><h2>Connectivity</h2></div>
     <ul class="status-list">
       <li>
-        {% if view and not view.error %}
+        {% if not view.error %}
           <span class="status-dot status-ok" aria-hidden="true"></span>
           <span><strong>GitHub</strong> — Connected ({{ "token" if github_auth_mode == "token" else "anonymous, read-only" }})</span>
         {% else %}
           <span class="status-dot status-error" aria-hidden="true"></span>
-          <span><strong>GitHub</strong> — {{ view.error.info.title if view and view.error else "Not checked" }}</span>
+          <span><strong>GitHub</strong> — {{ view.error.info.title }}</span>
         {% endif %}
       </li>
       <li>
@@ -59,52 +74,82 @@
           <span><strong>Ollama</strong> — Not configured</span>
         {% endif %}
       </li>
+      <li>{{ worker_status(worker) }}</li>
     </ul>
-    <p class="muted small">Use <a href="{{ url_for('settings.index') }}">Settings</a> to test connections.</p>
+    {% set rl = view.result.rate_limit if view.result else None %}
+    <p class="muted small">
+      {% if rl and rl.remaining is not none %}GitHub requests left: {{ rl.remaining }} of {{ rl.limit }}. {% endif %}
+      Issues retrieved {{ view.result.fetched_at|reltime if view.result else "never" }}.
+      Use <a href="{{ url_for('settings.index') }}">Settings</a> to test connections.
+    </p>
   </article>
 </section>
 
-<section class="stats" aria-label="Issue statistics">
-  <div class="stat"><span class="stat-value">{{ view.total if view and not view.error else "—" }}</span><span class="stat-label">Open issues</span></div>
-  <div class="stat"><span class="stat-value">{{ view.labels|length if view and not view.error else "—" }}</span><span class="stat-label">Labels in use</span></div>
-  <div class="stat">
-    <span class="stat-value stat-value-small">{{ view.result.fetched_at|reltime if view and view.result else "—" }}</span>
-    <span class="stat-label">Issues retrieved</span>
-  </div>
-  <div class="stat">
-    {% set rl = view.result.rate_limit if view and view.result else None %}
-    <span class="stat-value stat-value-small">{{ "%s / %s"|format(rl.remaining, rl.limit) if rl and rl.remaining is not none else "—" }}</span>
-    <span class="stat-label">GitHub requests left</span>
-  </div>
+<section class="stats" aria-label="Analysis statistics">
+  <a class="stat stat-link" href="{{ url_for('issues.index') }}">
+    <span class="stat-value">{{ stats.open_issues if stats else "—" }}</span><span class="stat-label">Open issues</span>
+  </a>
+  <a class="stat stat-link" href="{{ url_for('issues.index', analysis='pending') }}">
+    <span class="stat-value">{{ stats.need_analysis if stats else "—" }}</span><span class="stat-label">Need analysis (new or changed)</span>
+  </a>
+  <a class="stat stat-link" href="{{ url_for('issues.index', analysis='analyzed') }}">
+    <span class="stat-value">{{ stats.proposals_to_review if stats else "—" }}</span><span class="stat-label">AI proposals pending human review</span>
+  </a>
+  <a class="stat stat-link" href="{{ url_for('runs.index', state='active', project=project.slug) }}">
+    <span class="stat-value">{{ runs_in_progress }}</span><span class="stat-label">Analyses in progress</span>
+  </a>
 </section>
 
-<section class="card">
-  <div class="card-header">
-    <h2>Recently updated issues</h2>
-    <a href="{{ url_for('issues.index') }}">View all issues</a>
-  </div>
-  {% if view.error %}
-    {{ ui.error_panel(view.error, "Issues could not be retrieved") }}
-  {% elif not view.issues %}
-    {% call ui.empty_state("No open issues", "This repository has no open issues right now.") %}{% endcall %}
-  {% else %}
-  <ul class="issue-list">
-    {% for issue in view.issues[:5] %}
-    <li>
-      <a class="issue-link" href="{{ url_for('issues.detail', number=issue.number) }}"><span class="issue-number">#{{ issue.number }}</span> {{ issue.title }}</a>
-      <span class="muted small" title="{{ issue.updated_at|utc }}">Updated {{ issue.updated_at|reltime }}</span>
-      {{ ui.label_chips(issue.labels) }}
-    </li>
-    {% endfor %}
-  </ul>
-  {% endif %}
-</section>
+<div class="grid grid-2">
+  <section class="card">
+    <div class="card-header">
+      <h2>Recent executions</h2>
+      <a href="{{ url_for('runs.index', project=project.slug) }}">View all executions</a>
+    </div>
+    {% if not recent_runs %}
+      {% call ui.empty_state("No executions yet", "Analyses you start appear here with their state, including failures.") %}{% endcall %}
+    {% else %}
+    <ul class="issue-list run-list">
+      {% for run in recent_runs %}
+      <li>
+        <a class="issue-link" href="{{ url_for('runs.detail', run_id=run.id) }}">#{{ run.id }}</a>
+        <span><span class="issue-number">Issue #{{ run.issue_number }}</span> {{ run.issue_title or "" }}</span>
+        {% if run.is_active %}{{ ui.run_status_inline(run, positions.get(run.id)) }}
+        {% else %}<span>{{ ui.run_state_badge(run) }} <span class="muted small" title="{{ (run.finished_at or run.queued_at)|utc }}">{{ (run.finished_at or run.queued_at)|reltime }}</span></span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <h2>Recently updated issues</h2>
+      <a href="{{ url_for('issues.index') }}">View all issues</a>
+    </div>
+    {% if view.error %}
+      {{ ui.error_panel(view.error, "Issues could not be retrieved") }}
+    {% elif not view.issues %}
+      {% call ui.empty_state("No open issues", "This repository has no open issues right now.") %}{% endcall %}
+    {% else %}
+    <ul class="issue-list">
+      {% for issue in view.issues[:5] %}
+      <li>
+        <a class="issue-link" href="{{ url_for('issues.detail', number=issue.number) }}"><span class="issue-number">#{{ issue.number }}</span> {{ issue.title }}</a>
+        <span class="muted small" title="{{ issue.updated_at|utc }}">Updated {{ issue.updated_at|reltime }}</span>
+        {{ ui.label_chips(issue.labels) }}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+</div>
 
 <section class="card">
   <div class="card-header"><h2>Factory pipeline</h2></div>
   <ol class="pipeline">
     <li class="pipeline-step is-available"><span class="step-title">GitHub Issue</span><span class="step-text">Read from GitHub (read-only)</span>{{ ui.badge("Available", "success") }}</li>
-    <li class="pipeline-step is-available"><span class="step-title">AI analysis</span><span class="step-text">Local LLM proposal</span>{{ ui.badge("Available", "success") }}</li>
+    <li class="pipeline-step is-available"><span class="step-title">AI analysis</span><span class="step-text">Local LLM proposal, run in the background</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step"><span class="step-title">Human approval</span><span class="step-text">Approvals remain in GitHub</span>{{ ui.badge("In GitHub", "info") }}</li>
     <li class="pipeline-step"><span class="step-title">Automated development</span><span class="step-text">Coding agent in an isolated checkout</span>{{ ui.badge("Coming later", "neutral") }}</li>
     <li class="pipeline-step"><span class="step-title">PR review</span><span class="step-text">Reviewed and merged by a human</span>{{ ui.badge("In GitHub", "info") }}</li>

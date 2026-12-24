@@ -71,6 +71,10 @@ class ExecutionService:
             return self._runs.fail(run_id, code="INTERNAL_ERROR",
                                    message=f"Unexpected error ({exc.__class__.__name__}) while analyzing the issue.")
 
+    def reject(self, run_id: int, error: FactoryError) -> RunRecord:
+        """Close a queued run that could not be handed to the worker."""
+        return self._runs.fail(run_id, code=error.code, message=error.message, detail=error.detail)
+
     def recover_interrupted(self) -> int:
         count = self._runs.interrupt_active()
         if count:

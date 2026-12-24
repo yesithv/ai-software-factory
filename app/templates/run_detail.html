@@ -28,10 +28,7 @@
 </div>
 
 {% if run.is_active %}
-<div class="banner banner-info" role="status">
-  {{ ui.icon("info") }}
-  <p>This execution is {{ run.state_label|lower }}{% if run.progress %}: {{ run.progress }}{% endif %}. Reload the page to see its latest state.</p>
-</div>
+  {{ ui.run_progress(run, queue_position, "This page updates automatically when the execution finishes. Analyses run one at a time in the background.") }}
 {% endif %}
 
 {% if run.failure %}
@@ -45,7 +42,7 @@
       <div><dt>State</dt><dd>{{ ui.run_state_badge(run) }}</dd></div>
       <div><dt>Project</dt><dd>{{ run.project_name }} <code>{{ run.repository }}</code></dd></div>
       <div><dt>Issue</dt><dd><span class="issue-number">#{{ run.issue_number }}</span> {{ ui.external_link(run.issue_url, "Open in GitHub") }}</dd></div>
-      <div><dt>Trigger</dt><dd>{{ run.trigger_label }}{% if run.batch_id %} <span class="muted small">(batch {{ run.batch_id }})</span>{% endif %}</dd></div>
+      <div><dt>Trigger</dt><dd>{{ run.trigger_label }}{% if run.batch_id %} <span class="muted small">(<a href="{{ url_for('runs.index', batch=run.batch_id) }}">batch {{ run.batch_id }}</a>)</span>{% endif %}</dd></div>
       <div><dt>Result</dt><dd>
         {%- if run.proposal_id -%}
           AI proposal created{% if run.warnings_count %} with {{ run.warnings_count }} validation warning{{ "" if run.warnings_count == 1 else "s" }}{% endif %}. {{ ui.badge("Pending human approval", "warning") }}

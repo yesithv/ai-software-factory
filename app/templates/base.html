@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
   <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
 </head>
-<body>
+<body data-runs-api="{{ url_for('api.runs_status') }}">
 <a class="skip-link" href="#main">Skip to main content</a>
 
 <header class="topbar">

@@ -69,13 +69,14 @@ def create_app(
 
 
 def _register_blueprints(app: Flask) -> None:
-    from .routes import dashboard, issues, projects, runs, settings as settings_routes
+    from .routes import api, dashboard, issues, projects, runs, settings as settings_routes
 
     app.register_blueprint(dashboard.bp)
     app.register_blueprint(projects.bp)
     app.register_blueprint(issues.bp)
     app.register_blueprint(runs.bp)
     app.register_blueprint(settings_routes.bp)
+    app.register_blueprint(api.bp)
 
 
 def _register_context(app: Flask) -> None:
@@ -113,7 +114,8 @@ def _register_error_handlers(app: Flask) -> None:
     def _http_error(exc: HTTPException):
         status = exc.code or 500
         default = "The page you are looking for does not exist." if status == 404 else "The request could not be completed."
-        description = exc.description if exc.description and status not in (404, 405) else default
+        keep_description = status not in (404, 405) or (status == 404 and request.path.startswith("/api/"))
+        description = exc.description if exc.description and keep_description else default
         if status == 405:
             description = "This action is not available with the requested method."
         return _render(status, description)

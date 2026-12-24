@@ -50,6 +50,13 @@ def test_rejects_invalid_numbers_with_clear_messages():
         load_settings({"FACTORY_PORT": "70000"})
 
 
+def test_queue_capacity_is_configurable_within_bounds():
+    assert load_settings({}).queue_capacity == 50
+    assert load_settings({"FACTORY_QUEUE_CAPACITY": "7"}).queue_capacity == 7
+    with pytest.raises(ConfigError, match="FACTORY_QUEUE_CAPACITY"):
+        load_settings({"FACTORY_QUEUE_CAPACITY": "0"})
+
+
 def test_requires_https_for_github_api():
     with pytest.raises(ConfigError, match="https"):
         Settings(github_api_url="http://api.github.com").validate()

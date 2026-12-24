@@ -36,12 +36,12 @@
 {% macro analyze_form(number, model, label) -%}
 <form method="post" action="{{ url_for('issues.analyze', number=number) }}" class="analyze-form" data-disable-on-submit>
   {{ ui.csrf_field() }}
-  <button class="btn btn-primary" type="submit" data-busy-text="Analyzing with {{ model }}… this can take a minute">{{ ui.icon("spark") }}<span>{{ label }}</span></button>
-  <span class="muted small">Runs locally with <code>{{ model }}</code>. Nothing is written to GitHub.</span>
+  <button class="btn btn-primary" type="submit" data-busy-text="Adding to the analysis queue…">{{ ui.icon("spark") }}<span>{{ label }}</span></button>
+  <span class="muted small">Runs in the background with the local model <code>{{ model }}</code>, usually within a minute or two. Nothing is written to GitHub.</span>
 </form>
 {%- endmacro %}
 
-{% macro analysis_panel(issue, proposal, outdated, model) -%}
+{% macro analysis_panel(issue, proposal, outdated, model, active_run=None, queue_position=None) -%}
 <section class="card analysis-card" id="analysis" aria-labelledby="analysis-heading">
   <div class="card-header">
     <h2 id="analysis-heading">AI analysis</h2>
@@ -50,11 +50,19 @@
     {% endif %}
   </div>
 
+  {% set done_url = url_for('issues.detail', number=issue.number, run=active_run.id, _anchor='analysis') if active_run else None %}
   {% if not proposal %}
-    {% call ui.empty_state("No analysis yet", "Ask the local model to review this issue. The result is a proposal for a human to review, kept separate from the original issue.") %}
-      {{ analyze_form(issue.number, model, "Analyze issue") }}
-    {% endcall %}
+    {% if active_run %}
+      {{ ui.run_progress(active_run, queue_position, None, done_url) }}
+    {% else %}
+      {% call ui.empty_state("No analysis yet", "Ask the local model to review this issue. The result is a proposal for a human to review, kept separate from the original issue.") %}
+        {{ analyze_form(issue.number, model, "Analyze issue") }}
+      {% endcall %}
+    {% endif %}
   {% else %}
+  {% if active_run %}
+    {{ ui.run_progress(active_run, queue_position, "A new analysis is in progress. The proposal below is the previous one; this page updates automatically when the new analysis finishes.", done_url) }}
+  {% endif %}
   {% if not proposal.is_current %}
   <div class="banner banner-info" role="status">
     {{ ui.icon("history") }}
@@ -206,7 +214,7 @@
     </dl>
   </details>
 
-  {{ analyze_form(issue.number, model, "Analyze again") }}
+  {% if not active_run %}{{ analyze_form(issue.number, model, "Analyze again") }}{% endif %}
   {% endif %}
 </section>
 {%- endmacro %}

@@ -61,6 +61,10 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
         "Too many issues selected",
         "Select fewer issues. The maximum batch size is configured per project.",
     ),
+    "QUEUE_FULL": ErrorInfo(
+        "The analysis queue is full",
+        "Wait for the queued analyses to finish (see Executions), then try again.",
+    ),
     "INTERRUPTED_BY_RESTART": ErrorInfo(
         "Interrupted by an application restart",
         "The Factory stopped while this run was pending. Start the analysis again.",

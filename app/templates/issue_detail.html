@@ -22,6 +22,17 @@
   <div class="page-actions">{{ ui.external_link(issue.url, "Open in GitHub") }}</div>
 </div>
 
+{% if completed_run %}
+<div class="alert alert-success" role="status">
+  <div class="alert-icon">{{ ui.icon("check") }}</div>
+  <div>
+    <h2 class="alert-title">Analysis completed in {{ completed_run.duration_ms|duration }}</h2>
+    <p>Review the AI proposal below. It is a suggestion for a human to check; it is not approved and nothing was written to GitHub.</p>
+    <p class="alert-meta"><a href="{{ url_for('runs.detail', run_id=completed_run.id) }}">View execution #{{ completed_run.id }}</a>{% if completed_run.warnings_count %} · {{ completed_run.warnings_count }} validation warning{{ "" if completed_run.warnings_count == 1 else "s" }} to review{% endif %}</p>
+  </div>
+</div>
+{% endif %}
+
 {% if failed_run %}
 <div class="alert alert-error" role="alert">
   <div class="alert-icon">{{ ui.icon("alert") }}</div>
@@ -54,7 +65,7 @@
   </section>
 
   <div class="analysis-column">
-    {{ analysis.analysis_panel(issue, proposal, outdated, model) }}
+    {{ analysis.analysis_panel(issue, proposal, outdated, model, active_run, queue_position) }}
 
     {% if history %}
     <section class="card history-card" aria-labelledby="history-heading">

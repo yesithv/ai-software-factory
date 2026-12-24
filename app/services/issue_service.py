@@ -3,14 +3,48 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from ..domain.errors import FactoryError
 from ..logging_setup import get_logger
 from ..ports.github import GitHubReader
+from ..schemas.analysis import AnalysisProposal
 from ..schemas.issue import IssueListResult, IssueSnapshot
 from ..schemas.project import ProjectConfig
 
+if TYPE_CHECKING:
+    from ..db.runs import RunRecord
+
 log = get_logger("issues")
+
+
+@dataclass(frozen=True)
+class IssueRow:
+    """An open issue together with its latest AI proposal and any analysis in progress."""
+
+    issue: IssueSnapshot
+    proposal: AnalysisProposal | None = None
+    active_run: RunRecord | None = None
+
+    @property
+    def outdated(self) -> bool:
+        return bool(self.proposal and self.proposal.is_outdated_for(self.issue.body_hash))
+
+    @property
+    def needs_analysis(self) -> bool:
+        """True when the issue was never analyzed or changed after its current analysis."""
+        return self.proposal is None or self.outdated
+
+    @property
+    def analysis_key(self) -> str:
+        if self.active_run is not None:
+            return "active"
+        return "pending" if self.needs_analysis else "analyzed"
+
+
+def build_rows(issues: list[IssueSnapshot], proposals: dict[int, AnalysisProposal],
+               active_runs: dict[int, RunRecord]) -> list[IssueRow]:
+    return [IssueRow(issue, proposals.get(issue.number), active_runs.get(issue.number)) for issue in issues]
 
 
 @dataclass

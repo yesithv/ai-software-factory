@@ -3,29 +3,61 @@ from __future__ import annotations
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
 from ..container import services
+from ..db.runs import DuplicateRunError
 from ..domain.errors import FactoryError
 from ..domain.states import RunState
+from ..services.issue_service import build_rows
 from ._helpers import active_project
 
 bp = Blueprint("issues", __name__, url_prefix="/issues")
 
 ATTENTION_STATES = {RunState.FAILED, RunState.INTERRUPTED}
+ANALYSIS_FILTERS = {
+    "": "All issues",
+    "pending": "New or changed since analysis",
+    "analyzed": "Analyzed and up to date",
+    "active": "Analysis in progress",
+}
+
+
+def _error_text(exc: FactoryError) -> str:
+    if exc.code == "INVALID_INPUT":
+        return exc.message
+    return f"{exc.message} {exc.info.guidance}"
 
 
 @bp.get("/")
 def index():
     project = active_project()
-    view = None
-    latest = {}
-    if project:
-        view = services().issues.list_issues(
-            project,
-            force_refresh=request.args.get("refresh") == "1",
-            query=request.args.get("q", ""),
-            label=request.args.get("label", ""),
-        )
-        latest = services().proposals.latest_by_issue(project.slug)
-    return render_template("issues.html", project=project, view=view, latest=latest)
+    if project is None:
+        return render_template("issues.html", project=None, view=None)
+    svc = services()
+    view = svc.issues.list_issues(
+        project,
+        force_refresh=request.args.get("refresh") == "1",
+        query=request.args.get("q", ""),
+        label=request.args.get("label", ""),
+    )
+    analysis_key = request.args.get("analysis", "")
+    if analysis_key not in ANALYSIS_FILTERS:
+        analysis_key = ""
+    active = svc.runs.active_by_issue(project.slug)
+    rows = build_rows(view.issues, svc.proposals.latest_by_issue(project.slug), active)
+    if analysis_key:
+        rows = [row for row in rows if row.analysis_key == analysis_key]
+    selected: list[int] = []
+    if request.args.get("select") == "pending":
+        selected = [row.issue.number for row in rows if row.analysis_key == "pending"][: project.max_batch_size]
+    return render_template(
+        "issues.html",
+        project=project,
+        view=view,
+        rows=rows,
+        analysis_key=analysis_key,
+        analysis_filters=ANALYSIS_FILTERS,
+        selected=selected,
+        positions=svc.runs.queue_positions() if active else {},
+    )
 
 
 @bp.get("/<int:number>")
@@ -57,11 +89,18 @@ def _render_detail(number: int, *, proposal_id: str | None):
             abort(404)
     history = svc.proposals.history(project.slug, number)
     last_run = svc.runs.latest_for_issue(project.slug, number)
-    failed_run = None
-    if last_run and last_run.state in ATTENTION_STATES:
+    failed_run = completed_run = active_run = None
+    queue_position = None
+    if last_run and last_run.is_active:
+        active_run = last_run
+        queue_position = svc.runs.queue_positions().get(last_run.id)
+    elif last_run and last_run.state in ATTENTION_STATES:
         current = next((item for item in history if item.is_current), None)
         if current is None or last_run.queued_at > current.created_at:
             failed_run = last_run
+    elif (last_run and last_run.state == RunState.SUCCEEDED and proposal_id is None
+          and request.args.get("run", type=int) == last_run.id):
+        completed_run = last_run
     return render_template(
         "issue_detail.html",
         project=project,
@@ -71,6 +110,9 @@ def _render_detail(number: int, *, proposal_id: str | None):
         proposal=shown,
         history=history,
         failed_run=failed_run,
+        completed_run=completed_run,
+        active_run=active_run,
+        queue_position=queue_position,
         outdated=bool(shown and shown.is_outdated_for(issue.body_hash)),
         model=svc.analysis.model,
     )
@@ -82,17 +124,54 @@ def analyze(number: int):
     if project is None:
         flash("Add a project before running an analysis.", "error")
         return redirect(url_for("projects.index"))
+    svc = services()
     try:
-        run = services().execution.analyze_now(project, number)
-    except FactoryError as exc:
-        flash(f"{exc.message} {exc.info.guidance}", "error")
-        return redirect(url_for("issues.detail", number=number))
-    if run.state == RunState.SUCCEEDED:
-        seconds = (run.duration_ms or 0) / 1000
-        flash(f"Analysis completed in {seconds:.1f} seconds. Review the AI proposal below; it is not approved.", "success")
+        run = svc.scheduler.request_analysis(project, number)
+    except DuplicateRunError:
+        existing = svc.runs.latest_for_issue(project.slug, number)
+        suffix = f" (execution #{existing.id})" if existing else ""
+        flash(f"Issue #{number} already has an analysis in progress{suffix}. Its progress is shown below.", "info")
         return redirect(url_for("issues.detail", number=number, _anchor="analysis"))
-    failure = run.failure
-    flash(f"The analysis failed: {failure.message if failure else 'Unknown error.'} "
-          f"{failure.info.guidance if failure else ''} "
-          f"(Error code: {run.error_code}, execution #{run.id})", "error")
-    return redirect(url_for("issues.detail", number=number))
+    except FactoryError as exc:
+        flash(_error_text(exc), "error")
+        return redirect(url_for("issues.detail", number=number))
+    position = svc.runs.queue_positions().get(run.id)
+    where = "It is next in the queue" if position in (None, 1) else f"It is number {position} in the queue"
+    flash(f"Analysis of issue #{number} queued as execution #{run.id}. {where}; this page updates when it finishes.",
+          "success")
+    return redirect(url_for("issues.detail", number=number, run=run.id, _anchor="analysis"))
+
+
+@bp.post("/analyze-batch")
+def analyze_batch():
+    project = active_project()
+    if project is None:
+        flash("Add a project before running an analysis.", "error")
+        return redirect(url_for("projects.index"))
+    back = url_for("issues.index", analysis=request.form.get("analysis") or None)
+    try:
+        numbers = [int(value) for value in request.form.getlist("numbers")]
+    except ValueError:
+        flash("The selection contains an invalid issue number.", "error")
+        return redirect(back)
+    svc = services()
+    view = svc.issues.list_issues(project)
+    if view.error is not None:
+        flash(_error_text(view.error), "error")
+        return redirect(back)
+    open_issues = {issue.number: issue for issue in view.result.issues}
+    try:
+        result = svc.scheduler.request_batch(project, numbers, open_issues)
+    except FactoryError as exc:
+        flash(_error_text(exc), "error")
+        return redirect(back)
+    for number, reason in result.skipped:
+        flash(f"Issue #{number} was skipped: {reason}.", "warning")
+    if not result.queued:
+        flash("No analyses were queued.", "error")
+        return redirect(back)
+    count = len(result.queued)
+    flash(f"Batch {result.batch_id}: {count} analys{'is' if count == 1 else 'es'} queued "
+          f"({', '.join(f'#{run.issue_number}' for run in result.queued)}). They run one at a time; "
+          f"this page updates as they finish.", "success")
+    return redirect(url_for("runs.index", batch=result.batch_id))

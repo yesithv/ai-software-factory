@@ -9,12 +9,7 @@ import pytest
 from app import create_app
 from app.domain.errors import LLMError
 from app.schemas.project import ProjectConfig
-from tests.conftest import CSRF_TEST_TOKEN, FakeLLMProvider, set_csrf, valid_analysis
-
-
-def analyze(client, number=84):
-    token = set_csrf(client)
-    return client.post(f"/issues/{number}/analyze", data={"csrf_token": token})
+from tests.conftest import CSRF_TEST_TOKEN, FakeLLMProvider, analyze, set_csrf, valid_analysis
 
 
 def text(response) -> str:
@@ -63,12 +58,13 @@ def test_successful_run_is_listed_with_details(client):
 def test_failed_run_shows_error_guidance_everywhere(client, fake_llm):
     fake_llm.responses = [LLMError("Could not connect to Ollama at http://127.0.0.1:11434.", code="LLM_UNAVAILABLE")]
     response = analyze(client)
-    assert response.headers["Location"].endswith("/issues/84")
+    assert response.headers["Location"].endswith("/issues/84?run=1#analysis")
 
-    issue_html = text(client.get("/issues/84"))
-    assert "The analysis failed: Could not connect to Ollama" in issue_html
-    assert "(Error code: LLM_UNAVAILABLE, execution #1)" in issue_html
+    issue_html = text(client.get("/issues/84?run=1"))
+    assert "queued as execution #1" in issue_html
+    assert "Analysis completed in" not in issue_html
     assert "The latest analysis failed" in issue_html
+    assert "LLM_UNAVAILABLE" in issue_html
     assert 'href="/executions/1"' in issue_html
 
     detail = text(client.get("/executions/1"))
@@ -133,10 +129,14 @@ def test_unknown_execution_is_not_found(client):
 def test_duplicate_run_is_rejected_with_a_clear_message(client, fake_llm):
     project = services_of(client.application).projects.get("demo")
     services_of(client.application).execution.create_run(project, 84)
-    analyze(client)
+    response = analyze(client)
+    assert response.headers["Location"].endswith("/issues/84#analysis")
     html = text(client.get("/issues/84"))
-    assert "Issue #84 already has an analysis in progress." in html
+    assert "Issue #84 already has an analysis in progress (execution #1)." in html
+    assert "Analysis in progress" in html
+    assert 'action="/issues/84/analyze"' not in html
     assert fake_llm.calls == []
+    assert services_of(client.application).runs.count() == 1
 
 
 def test_execution_of_another_project_offers_to_switch(client):

@@ -94,6 +94,7 @@ class Settings:
     ollama_allow_remote: bool = False
     llm_max_attempts: int = 2
 
+    queue_capacity: int = 50
     start_worker: bool = True
     testing: bool = False
 
@@ -152,5 +153,6 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         ollama_timeout_s=_env_float(env, "OLLAMA_TIMEOUT_SECONDS", 180.0, 5.0, 1800.0),
         ollama_allow_remote=_env_bool(env, "OLLAMA_ALLOW_REMOTE", False),
         llm_max_attempts=_env_int(env, "LLM_MAX_ATTEMPTS", 2, 1, 5),
+        queue_capacity=_env_int(env, "FACTORY_QUEUE_CAPACITY", 50, 1, 500),
     )
     return settings.validate()

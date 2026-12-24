@@ -22,6 +22,8 @@ from .services.execution_service import ExecutionService
 from .services.health_service import HealthService
 from .services.issue_service import IssueService
 from .services.project_service import load_projects_file
+from .services.scheduler import AnalysisScheduler
+from .services.worker import AnalysisWorker
 
 log = get_logger("container")
 
@@ -39,8 +41,11 @@ class Services:
     proposals: SqlProposalStore
     runs: RunRepository
     execution: ExecutionService
+    worker: AnalysisWorker
+    scheduler: AnalysisScheduler
 
     def close(self) -> None:
+        self.worker.stop()
         self.db.dispose()
 
 
@@ -75,6 +80,9 @@ def build_services(
     runs = RunRepository(db)
     execution = ExecutionService(analysis, runs, proposals)
     execution.recover_interrupted()
+    worker = AnalysisWorker(execution.execute, capacity=settings.queue_capacity, autostart=settings.start_worker)
+    if settings.start_worker:
+        worker.start()
     return Services(
         settings=settings,
         db=db,
@@ -87,6 +95,8 @@ def build_services(
         proposals=proposals,
         runs=runs,
         execution=execution,
+        worker=worker,
+        scheduler=AnalysisScheduler(execution, worker),
     )
 
 

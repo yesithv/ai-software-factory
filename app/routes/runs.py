@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from flask import Blueprint, abort, render_template, request
 
 from ..container import services
@@ -8,6 +10,7 @@ from ..domain.states import ACTIVE_STATES, RunState
 bp = Blueprint("runs", __name__, url_prefix="/executions")
 
 PAGE_SIZE = 25
+BATCH_ID = re.compile(r"[0-9a-f]{1,32}")
 STATE_FILTERS = {
     "": ("All", None),
     "active": ("In progress", set(ACTIVE_STATES)),
@@ -25,11 +28,14 @@ def index():
     project_slug = request.args.get("project", "")
     if project_slug and svc.projects.get(project_slug) is None:
         project_slug = ""
+    batch_id = request.args.get("batch", "").strip().lower()
+    if not BATCH_ID.fullmatch(batch_id):
+        batch_id = ""
     page = max(1, request.args.get("page", 1, type=int) or 1)
     states = STATE_FILTERS[state_key][1]
-    total = svc.runs.count(project_slug=project_slug or None, states=states)
-    runs = svc.runs.list(project_slug=project_slug or None, states=states, limit=PAGE_SIZE,
-                         offset=(page - 1) * PAGE_SIZE)
+    filters = {"project_slug": project_slug or None, "states": states, "batch_id": batch_id or None}
+    total = svc.runs.count(**filters)
+    runs = svc.runs.list(**filters, limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE)
     return render_template(
         "runs.html",
         runs=runs,
@@ -39,12 +45,16 @@ def index():
         state_key=state_key,
         state_filters=STATE_FILTERS,
         project_slug=project_slug,
+        batch_id=batch_id,
+        positions=svc.runs.queue_positions() if any(run.is_active for run in runs) else {},
     )
 
 
 @bp.get("/<int:run_id>")
 def detail(run_id: int):
-    run = services().runs.get(run_id)
+    svc = services()
+    run = svc.runs.get(run_id)
     if run is None:
         abort(404)
-    return render_template("run_detail.html", run=run)
+    position = svc.runs.queue_positions().get(run.id) if run.is_active else None
+    return render_template("run_detail.html", run=run, queue_position=position)

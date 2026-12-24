@@ -72,6 +72,10 @@
       <div><dt>Address</dt><dd><code>http://{{ settings.host }}:{{ settings.port }}</code> {{ ui.badge("Local only", "success") }}</dd></div>
       <div><dt>Data folder</dt><dd><code>instance/</code></dd></div>
       <div><dt>Database</dt><dd><code>{{ database_location }}</code> <span class="muted small">SQLite: projects, analyses and execution history</span></dd></div>
+      <div><dt>Background worker</dt><dd>
+        {% if worker.is_running %}{{ ui.badge("Running", "success") }}{% elif worker.autostart %}{{ ui.badge("Starts on demand", "neutral") }}{% else %}{{ ui.badge("Stopped", "danger") }}{% endif %}
+        <span class="muted small">One analysis at a time · {{ worker.pending }} waiting · queue capacity {{ worker.capacity }}. Pending work is marked as interrupted if the Factory restarts.</span>
+      </dd></div>
       <div><dt>Coding agent</dt><dd>{{ ui.badge("Not configured", "neutral") }} {{ ui.badge("Coming later", "neutral") }}</dd></div>
     </dl>
   </section>

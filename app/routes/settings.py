@@ -13,7 +13,7 @@ bp = Blueprint("settings", __name__, url_prefix="/settings")
 def index():
     svc = services()
     return render_template("settings.html", settings=svc.settings, project=active_project(),
-                           database_location=svc.db.location)
+                           database_location=svc.db.location, worker=svc.worker)
 
 
 @bp.post("/test-github")

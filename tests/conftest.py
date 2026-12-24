@@ -253,3 +253,17 @@ def set_csrf(client) -> str:
     with client.session_transaction() as session:
         session["_csrf_token"] = CSRF_TEST_TOKEN
     return CSRF_TEST_TOKEN
+
+
+def run_queued(app) -> int:
+    """Process queued analyses in the test thread (the background thread is disabled in tests)."""
+    return app.extensions["factory"].worker.run_pending()
+
+
+def analyze(client, number: int = 84, *, wait: bool = True):
+    """Click "Analyze issue" and, by default, let the worker finish the queued run."""
+    token = set_csrf(client)
+    response = client.post(f"/issues/{number}/analyze", data={"csrf_token": token})
+    if wait:
+        run_queued(client.application)
+    return response
