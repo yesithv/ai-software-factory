@@ -9,6 +9,7 @@ htmlcov/
 # Virtual environments
 .venv/
 venv/
+env/
 
 # Local configuration and secrets
 .env
@@ -17,6 +18,10 @@ venv/
 
 # Runtime data (SQLite database, logs, secret key)
 instance/
+*.db
+*.sqlite
+*.sqlite3
+*.log
 
 # Editors / OS
 .vscode/process/

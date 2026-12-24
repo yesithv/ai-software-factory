@@ -50,6 +50,9 @@ class RedactionFilter(logging.Filter):
 
 
 class ConsoleFormatter(logging.Formatter):
+    def formatException(self, exc_info) -> str:
+        return redact(super().formatException(exc_info))
+
     def format(self, record: logging.LogRecord) -> str:
         base = super().format(record)
         ctx = " ".join(
