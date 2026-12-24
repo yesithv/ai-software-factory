@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Settings</h1>
+    <p class="page-subtitle">Global settings come from environment variables or the <code>.env</code> file and are read at startup. Secrets are never displayed.</p>
+  </div>
+</div>
+
+<div class="grid grid-2">
+  <section class="card" aria-labelledby="github-settings">
+    <div class="card-header"><h2 id="github-settings">GitHub (read-only)</h2></div>
+    <dl class="meta-list">
+      <div><dt>API URL</dt><dd><code>{{ settings.github_api_url }}</code></dd></div>
+      <div><dt>Access mode</dt><dd>
+        {% if settings.github_token_configured %}{{ ui.badge("Token configured", "success") }}
+        {% else %}{{ ui.badge("Anonymous", "warning") }} <span class="muted small">Public repositories only, 60 requests per hour</span>{% endif %}
+      </dd></div>
+      <div><dt>Request timeout</dt><dd>{{ settings.github_timeout_s|round(1) }} seconds</dd></div>
+      <div><dt>Issue list cache</dt><dd>{{ settings.issue_cache_ttl_s }} seconds</dd></div>
+      <div><dt>Write operations</dt><dd>{{ ui.badge("Disabled in v0.1", "neutral") }}</dd></div>
+    </dl>
+    <form method="post" action="{{ url_for('settings.test_github') }}" data-disable-on-submit>
+      {{ ui.csrf_field() }}
+      <button class="btn btn-secondary" type="submit" data-busy-text="Testing GitHub…">Test GitHub connection</button>
+    </form>
+    <details class="help">
+      <summary>How to configure a GitHub token</summary>
+      <p>Create a fine-grained personal access token with read-only permissions (<em>Issues: Read</em> and <em>Metadata: Read</em>) for the repositories you manage. Set it as <code>GITHUB_TOKEN</code> in your <code>.env</code> file and restart the Factory. The token is kept in memory only and is never stored in the database or logs.</p>
+    </details>
+  </section>
+
+  <section class="card" aria-labelledby="ollama-settings">
+    <div class="card-header"><h2 id="ollama-settings">Ollama (local LLM)</h2></div>
+    <dl class="meta-list">
+      <div><dt>Base URL</dt><dd><code>{{ settings.ollama_base_url }}</code></dd></div>
+      <div><dt>Model</dt><dd><code>{{ settings.ollama_model }}</code></dd></div>
+      <div><dt>Request timeout</dt><dd>{{ settings.ollama_timeout_s|round(0)|int }} seconds</dd></div>
+      <div><dt>Attempts per analysis</dt><dd>{{ settings.llm_max_attempts }}</dd></div>
+    </dl>
+  </section>
+
+  <section class="card" aria-labelledby="project-settings">
+    <div class="card-header"><h2 id="project-settings">Active project</h2></div>
+    {% if project %}
+    <dl class="meta-list">
+      <div><dt>Name</dt><dd>{{ project.name }}</dd></div>
+      <div><dt>Repository</dt><dd>{{ ui.external_link(project.repository_url, project.repository) }}</dd></div>
+      <div><dt>Development branch</dt><dd><code>{{ project.dev_branch }}</code></dd></div>
+      <div><dt>Stable branch</dt><dd><code>{{ project.stable_branch }}</code></dd></div>
+      <div><dt>Max batch size</dt><dd>{{ project.max_batch_size }}</dd></div>
+    </dl>
+    <p class="muted small">Project settings are managed on the <a href="{{ url_for('projects.index') }}">Projects</a> page.</p>
+    {% else %}
+    <p class="muted">No active project.</p>
+    {% endif %}
+  </section>
+
+  <section class="card" aria-labelledby="factory-settings">
+    <div class="card-header"><h2 id="factory-settings">Factory</h2></div>
+    <dl class="meta-list">
+      <div><dt>Address</dt><dd><code>http://{{ settings.host }}:{{ settings.port }}</code> {{ ui.badge("Local only", "success") }}</dd></div>
+      <div><dt>Data folder</dt><dd><code>instance/</code></dd></div>
+      <div><dt>Coding agent</dt><dd>{{ ui.badge("Not configured", "neutral") }} {{ ui.badge("Coming later", "neutral") }}</dd></div>
+    </dl>
+  </section>
+</div>
+{% endblock %}

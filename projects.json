@@ -1,0 +1,15 @@
+{
+  "projects": [
+    {
+      "slug": "run-for-win",
+      "name": "Run For Win",
+      "repository": "yesithv/lego-custom-character",
+      "dev_branch": "dev",
+      "stable_branch": "main",
+      "stack": "flutter",
+      "description": "Flutter runner game. Pushes to dev deploy to the test site; main is promoted separately.",
+      "github_project_url": null,
+      "max_batch_size": 5
+    }
+  ]
+}

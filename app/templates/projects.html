@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Projects{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Projects</h1>
+    <p class="page-subtitle">Repositories managed by the Factory. Any GitHub repository can be added; no project is hardcoded.</p>
+  </div>
+</div>
+
+{% if not projects %}
+  {% call ui.empty_state("No projects configured", "Add a project to projects.json and restart the Factory.") %}{% endcall %}
+{% else %}
+<div class="grid grid-2">
+  {% for project in projects %}
+  <article class="card{% if active_project and project.slug == active_project.slug %} card-active{% endif %}">
+    <div class="card-header">
+      <h2>{{ project.name }}</h2>
+      {% if active_project and project.slug == active_project.slug %}{{ ui.badge("Active", "success") }}{% endif %}
+    </div>
+    {% if project.description %}<p class="muted">{{ project.description }}</p>{% endif %}
+    <dl class="meta-list">
+      <div><dt>Repository</dt><dd>{{ ui.external_link(project.repository_url, project.repository) }}</dd></div>
+      <div><dt>Branches</dt><dd>Development <code>{{ project.dev_branch }}</code> · Stable <code>{{ project.stable_branch }}</code></dd></div>
+      <div><dt>Stack</dt><dd>{{ project.stack }}</dd></div>
+      <div><dt>Max batch size</dt><dd>{{ project.max_batch_size }} issues per run</dd></div>
+      <div><dt>GitHub Project</dt><dd>{% if project.github_project_url %}{{ ui.external_link(project.github_project_url, "Open board") }}{% else %}<span class="muted">Not configured</span>{% endif %}</dd></div>
+    </dl>
+    {% if not active_project or project.slug != active_project.slug %}
+    <form method="post" action="{{ url_for('projects.activate') }}">
+      {{ ui.csrf_field() }}
+      <input type="hidden" name="slug" value="{{ project.slug }}">
+      <button class="btn btn-secondary" type="submit">Set as active project</button>
+    </form>
+    {% endif %}
+  </article>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

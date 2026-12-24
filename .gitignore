@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Runtime data (SQLite database, logs, secret key)
+instance/
+
+# Editors / OS
+.vscode/process/
+.idea/
+Thumbs.db
+.DS_Store

@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Issues{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Issues</h1>
+    <p class="page-subtitle">
+      {% if project %}Open issues in {{ ui.external_link(project.repository_url, project.repository) }}, read directly from GitHub.{% else %}No active project.{% endif %}
+    </p>
+  </div>
+  {% if project %}
+  <div class="page-actions">
+    <a class="btn btn-secondary" href="{{ url_for('issues.index', refresh=1, q=view.query or None, label=view.label or None) }}">{{ ui.icon("refresh") }}<span>Refresh</span></a>
+  </div>
+  {% endif %}
+</div>
+
+{% if not project %}
+  {% call ui.empty_state("No projects configured", "Add a project to projects.json and restart the Factory.") %}{% endcall %}
+{% elif view.error %}
+  {{ ui.error_panel(view.error, "Issues could not be retrieved") }}
+{% else %}
+<form class="filters card" method="get" action="{{ url_for('issues.index') }}" role="search">
+  <div class="field">
+    <label for="q">Search</label>
+    <input id="q" name="q" type="search" value="{{ view.query }}" placeholder="Title, text or #number" autocomplete="off">
+  </div>
+  <div class="field">
+    <label for="label">Label</label>
+    <select id="label" name="label">
+      <option value="">All labels</option>
+      {% for name in view.labels %}<option value="{{ name }}"{% if name == view.label %} selected{% endif %}>{{ name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field field-actions">
+    <button class="btn btn-primary" type="submit">{{ ui.icon("search") }}<span>Apply filters</span></button>
+    {% if view.query or view.label %}<a class="btn btn-ghost" href="{{ url_for('issues.index') }}">Clear</a>{% endif %}
+  </div>
+</form>
+
+<p class="result-meta" role="status">
+  Showing {{ view.issues|length }} of {{ view.total }} open issue{{ "" if view.total == 1 else "s" }} ·
+  Retrieved <span title="{{ view.result.fetched_at|utc }}">{{ view.result.fetched_at|reltime }}</span>{% if view.result.from_cache %} (cached){% endif %}
+  {% if view.result.truncated %} · <strong>Only the most recently updated issues are shown.</strong>{% endif %}
+</p>
+
+{% if not view.issues %}
+  {% if view.total == 0 %}
+    {% call ui.empty_state("No open issues", "This repository has no open issues right now.") %}{% endcall %}
+  {% else %}
+    {% call ui.empty_state("No matching issues", "No open issues match your filters. Try a different search or clear the filters.") %}{% endcall %}
+  {% endif %}
+{% else %}
+<div class="table-wrap">
+  <table class="table table-responsive">
+    <caption class="visually-hidden">Open issues</caption>
+    <thead>
+      <tr>
+        <th scope="col">Issue</th>
+        <th scope="col">Labels</th>
+        <th scope="col">State</th>
+        <th scope="col">Last updated</th>
+        <th scope="col"><span class="visually-hidden">Links</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for issue in view.issues %}
+      <tr>
+        <td data-label="Issue" class="cell-primary">
+          <a class="issue-link" href="{{ url_for('issues.detail', number=issue.number) }}"><span class="issue-number">#{{ issue.number }}</span> {{ issue.title }}</a>
+        </td>
+        <td data-label="Labels">{% if issue.labels %}{{ ui.label_chips(issue.labels) }}{% else %}<span class="muted">None</span>{% endif %}</td>
+        <td data-label="State">{{ ui.badge(issue.state|capitalize, "success" if issue.state == "open" else "neutral") }}</td>
+        <td data-label="Last updated"><span title="{{ issue.updated_at|utc }}">{{ issue.updated_at|reltime }}</span></td>
+        <td data-label="Links">{{ ui.external_link(issue.url, "GitHub") }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

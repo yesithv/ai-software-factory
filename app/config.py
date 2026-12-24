@@ -1,0 +1,156 @@
+"""Application settings loaded from environment variables (and an optional .env file).
+
+Global/provider settings live in the environment only; per-project settings live in the
+project registry. Secrets (GitHub token) are kept in memory and never persisted or logged.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import os
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from urllib.parse import urlparse
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+DEFAULT_OLLAMA_MODEL = "llama3.2:latest"
+HARD_MAX_BATCH_SIZE = 20
+
+
+class ConfigError(ValueError):
+    """Raised when the configuration is invalid or unsafe."""
+
+
+def is_loopback_host(host: str) -> bool:
+    host = (host or "").strip().strip("[]").lower()
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _env_str(env: dict[str, str], name: str, default: str | None = None) -> str | None:
+    value = env.get(name)
+    if value is None or value.strip() == "":
+        return default
+    return value.strip()
+
+
+def _env_int(env: dict[str, str], name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = _env_str(env, name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be an integer, got {raw!r}.") from exc
+    if not minimum <= value <= maximum:
+        raise ConfigError(f"{name} must be between {minimum} and {maximum}, got {value}.")
+    return value
+
+
+def _env_float(env: dict[str, str], name: str, default: float, minimum: float, maximum: float) -> float:
+    raw = _env_str(env, name)
+    if raw is None:
+        return default
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be a number, got {raw!r}.") from exc
+    if not minimum <= value <= maximum:
+        raise ConfigError(f"{name} must be between {minimum} and {maximum}, got {value}.")
+    return value
+
+
+def _env_bool(env: dict[str, str], name: str, default: bool) -> bool:
+    raw = _env_str(env, name)
+    if raw is None:
+        return default
+    return raw.lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass(frozen=True)
+class Settings:
+    host: str = "127.0.0.1"
+    port: int = 5000
+    secret_key: str | None = field(default=None, repr=False)
+    instance_path: Path = PROJECT_ROOT / "instance"
+    projects_file: Path = PROJECT_ROOT / "projects.json"
+    database_url: str | None = None
+    log_level: str = "INFO"
+
+    github_api_url: str = "https://api.github.com"
+    github_token: str | None = field(default=None, repr=False)
+    github_timeout_s: float = 15.0
+    issue_cache_ttl_s: int = 60
+    ca_bundle: Path | None = None
+
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = DEFAULT_OLLAMA_MODEL
+    ollama_timeout_s: float = 180.0
+    ollama_allow_remote: bool = False
+    llm_max_attempts: int = 2
+
+    start_worker: bool = True
+    testing: bool = False
+
+    @property
+    def github_token_configured(self) -> bool:
+        return bool(self.github_token)
+
+    @property
+    def resolved_database_url(self) -> str:
+        if self.database_url:
+            return self.database_url
+        return f"sqlite:///{(self.instance_path / 'factory.db').as_posix()}"
+
+    def with_overrides(self, **overrides) -> "Settings":
+        return replace(self, **overrides)
+
+    def validate(self) -> "Settings":
+        if not is_loopback_host(self.host):
+            raise ConfigError(
+                f"FACTORY_HOST must be a loopback address (127.0.0.1, ::1 or localhost); got {self.host!r}. "
+                "The AI Factory must never be exposed to public networks."
+            )
+        parsed = urlparse(self.ollama_base_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ConfigError(f"OLLAMA_BASE_URL must be an http(s) URL; got {self.ollama_base_url!r}.")
+        if not self.ollama_allow_remote and not is_loopback_host(parsed.hostname):
+            raise ConfigError(
+                "OLLAMA_BASE_URL must point to a local (loopback) Ollama server because issue text is sent to it. "
+                "Set OLLAMA_ALLOW_REMOTE=true only if you trust the remote server."
+            )
+        if urlparse(self.github_api_url).scheme != "https":
+            raise ConfigError("GITHUB_API_URL must use https.")
+        if self.ca_bundle is not None and not self.ca_bundle.is_file():
+            raise ConfigError(f"FACTORY_CA_BUNDLE points to a file that does not exist: {self.ca_bundle}.")
+        return self
+
+
+def load_settings(env: dict[str, str] | None = None) -> Settings:
+    """Build settings from the given mapping (defaults to os.environ)."""
+    env = dict(os.environ if env is None else env)
+    settings = Settings(
+        host=_env_str(env, "FACTORY_HOST", "127.0.0.1"),
+        port=_env_int(env, "FACTORY_PORT", 5000, 1, 65535),
+        secret_key=_env_str(env, "FACTORY_SECRET_KEY"),
+        instance_path=Path(_env_str(env, "FACTORY_INSTANCE_PATH", str(PROJECT_ROOT / "instance"))),
+        projects_file=Path(_env_str(env, "FACTORY_PROJECTS_FILE", str(PROJECT_ROOT / "projects.json"))),
+        database_url=_env_str(env, "FACTORY_DATABASE_URL"),
+        log_level=(_env_str(env, "FACTORY_LOG_LEVEL", "INFO") or "INFO").upper(),
+        github_api_url=(_env_str(env, "GITHUB_API_URL", "https://api.github.com") or "").rstrip("/"),
+        github_token=_env_str(env, "GITHUB_TOKEN") or _env_str(env, "GH_TOKEN"),
+        github_timeout_s=_env_float(env, "GITHUB_TIMEOUT_SECONDS", 15.0, 1.0, 120.0),
+        issue_cache_ttl_s=_env_int(env, "ISSUE_CACHE_TTL_SECONDS", 60, 0, 3600),
+        ca_bundle=Path(ca_bundle) if (ca_bundle := _env_str(env, "FACTORY_CA_BUNDLE")) else None,
+        ollama_base_url=(_env_str(env, "OLLAMA_BASE_URL", "http://127.0.0.1:11434") or "").rstrip("/"),
+        ollama_model=_env_str(env, "OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL),
+        ollama_timeout_s=_env_float(env, "OLLAMA_TIMEOUT_SECONDS", 180.0, 5.0, 1800.0),
+        ollama_allow_remote=_env_bool(env, "OLLAMA_ALLOW_REMOTE", False),
+        llm_max_attempts=_env_int(env, "LLM_MAX_ATTEMPTS", 2, 1, 5),
+    )
+    return settings.validate()

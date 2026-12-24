@@ -1,0 +1,15 @@
+[project]
+name = "ai-software-factory"
+version = "0.1.0"
+description = "Local-first, human-supervised AI Software Factory (MVP v0.1: GitHub issue analysis with Ollama)."
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -m \"not live\""
+markers = [
+    "live: tests that call the real GitHub API and/or the local Ollama server (opt-in: pytest -m live)",
+]
+filterwarnings = [
+    "error::pytest.PytestUnraisableExceptionWarning",
+]

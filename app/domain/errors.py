@@ -1,0 +1,112 @@
+"""Domain errors with stable codes and English, user-facing guidance."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ErrorInfo:
+    title: str
+    guidance: str
+
+
+ERROR_CATALOG: dict[str, ErrorInfo] = {
+    "GITHUB_AUTH_REQUIRED": ErrorInfo(
+        "GitHub authentication failed",
+        "The configured GitHub token was rejected. Create a new fine-grained token with read-only access "
+        "(Issues: Read, Metadata: Read), set it in GITHUB_TOKEN and restart the Factory.",
+    ),
+    "GITHUB_FORBIDDEN": ErrorInfo(
+        "GitHub denied access",
+        "GitHub refused the request. Check that the token can read this repository's issues, or that the "
+        "repository is public if you are using anonymous access.",
+    ),
+    "GITHUB_NOT_FOUND": ErrorInfo(
+        "Repository or issue not found",
+        "Check the repository name in Projects. Private repositories require a GITHUB_TOKEN with read access; "
+        "anonymous access only works for public repositories.",
+    ),
+    "GITHUB_RATE_LIMITED": ErrorInfo(
+        "GitHub rate limit reached",
+        "Wait until the rate limit resets, or set GITHUB_TOKEN to raise the limit from 60 to 5,000 requests per hour.",
+    ),
+    "GITHUB_UNAVAILABLE": ErrorInfo(
+        "GitHub is unreachable",
+        "Check your internet connection or proxy settings (HTTPS_PROXY), then click Refresh.",
+    ),
+    "LLM_UNAVAILABLE": ErrorInfo(
+        "Ollama is not reachable",
+        "Start Ollama (run 'ollama serve' or open the Ollama app) and confirm OLLAMA_BASE_URL. "
+        "Then run the analysis again.",
+    ),
+    "LLM_MODEL_NOT_FOUND": ErrorInfo(
+        "Model not available in Ollama",
+        "Download the model with 'ollama pull <model>' or change OLLAMA_MODEL, then restart the Factory.",
+    ),
+    "LLM_TIMEOUT": ErrorInfo(
+        "The model took too long to respond",
+        "Large issues or a busy machine can slow the model down. Increase OLLAMA_TIMEOUT_SECONDS or try again later.",
+    ),
+    "LLM_INVALID_OUTPUT": ErrorInfo(
+        "The model returned an invalid analysis",
+        "The response did not match the required structure, so it was discarded and nothing was saved as a "
+        "proposal. Run the analysis again; if it keeps failing, try another model.",
+    ),
+    "DUPLICATE_RUN": ErrorInfo(
+        "An analysis is already in progress",
+        "This issue already has a queued or running analysis. Wait for it to finish.",
+    ),
+    "BATCH_LIMIT_EXCEEDED": ErrorInfo(
+        "Too many issues selected",
+        "Select fewer issues. The maximum batch size is configured per project.",
+    ),
+    "INTERRUPTED_BY_RESTART": ErrorInfo(
+        "Interrupted by an application restart",
+        "The Factory stopped while this run was pending. Start the analysis again.",
+    ),
+    "INVALID_INPUT": ErrorInfo(
+        "Invalid input",
+        "Correct the highlighted values and try again.",
+    ),
+    "INTERNAL_ERROR": ErrorInfo(
+        "Unexpected error",
+        "Something went wrong inside the Factory. Check instance/logs/factory.log for details.",
+    ),
+}
+
+
+def error_info(code: str | None) -> ErrorInfo:
+    return ERROR_CATALOG.get(code or "INTERNAL_ERROR", ERROR_CATALOG["INTERNAL_ERROR"])
+
+
+class FactoryError(Exception):
+    """Base class for expected, user-explainable failures."""
+
+    default_code = "INTERNAL_ERROR"
+
+    def __init__(self, message: str, *, code: str | None = None, detail: str | None = None):
+        super().__init__(message)
+        self.message = message
+        self.code = code or self.default_code
+        self.detail = detail
+
+    @property
+    def info(self) -> ErrorInfo:
+        return error_info(self.code)
+
+
+class GitHubError(FactoryError):
+    default_code = "GITHUB_UNAVAILABLE"
+
+
+class LLMError(FactoryError):
+    default_code = "LLM_UNAVAILABLE"
+
+
+class InputError(FactoryError):
+    default_code = "INVALID_INPUT"
+
+
+class ReadOnlyViolation(RuntimeError):
+    """Raised if any code path attempts a GitHub write operation (forbidden in v0.1)."""

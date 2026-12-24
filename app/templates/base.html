@@ -1,0 +1,93 @@
+{% import "partials/_ui.html" as ui with context %}
+<!doctype html>
+<html lang="en-US">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>{% block title %}Home{% endblock %} · AI Software Factory</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+
+<header class="topbar">
+  <button class="icon-button" type="button" aria-controls="sidebar" aria-expanded="false" data-menu-toggle>
+    {{ ui.icon("menu") }}<span class="visually-hidden">Open navigation menu</span>
+  </button>
+  <a class="topbar-brand" href="{{ url_for('dashboard.index') }}">AI Software Factory</a>
+</header>
+
+<div class="layout">
+  <aside id="sidebar" class="sidebar" data-sidebar>
+    <a class="brand" href="{{ url_for('dashboard.index') }}">
+      <span class="brand-mark" aria-hidden="true">AI</span>
+      <span class="brand-text">Software Factory<small>MVP v{{ app_version }}</small></span>
+    </a>
+
+    <nav aria-label="Main navigation">
+      <ul class="nav-list">
+        {% for key, endpoint, label, icon_name in nav_items %}
+        {% set current = request.blueprint == key %}
+        <li>
+          <a class="nav-link{% if current %} is-active{% endif %}" href="{{ url_for(endpoint) }}"{% if current %} aria-current="page"{% endif %}>
+            {{ ui.icon(icon_name) }}<span>{{ label }}</span>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+    </nav>
+
+    {% if all_projects %}
+    <form class="project-switcher" method="post" action="{{ url_for('projects.activate') }}" data-project-switcher>
+      {{ ui.csrf_field() }}
+      <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') if request.method == 'GET' else url_for('dashboard.index') }}">
+      <label for="project-select">Active project</label>
+      <div class="switcher-row">
+        <select id="project-select" name="slug">
+          {% for p in all_projects %}
+          <option value="{{ p.slug }}"{% if active_project and p.slug == active_project.slug %} selected{% endif %}>{{ p.name }}</option>
+          {% endfor %}
+        </select>
+        <button class="btn btn-small btn-ghost-dark" type="submit" data-switch-button>Switch</button>
+      </div>
+    </form>
+    {% endif %}
+
+    <div class="sidebar-footer">
+      {{ ui.icon("lock") }}
+      <span><strong>Read-only mode</strong><small>v{{ app_version }} never writes to GitHub</small></span>
+    </div>
+  </aside>
+  <div class="sidebar-backdrop" data-menu-close hidden></div>
+
+  <main id="main" class="main" tabindex="-1">
+    {% if github_auth_mode == "anonymous" %}
+    <div class="banner banner-warning" role="status">
+      {{ ui.icon("alert") }}
+      <p><strong>Anonymous GitHub access.</strong> Only public repositories can be read, limited to 60 requests per hour.
+        Set <code>GITHUB_TOKEN</code> for private repositories and higher limits. <a href="{{ url_for('settings.index') }}">View settings</a></p>
+    </div>
+    {% endif %}
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+    <div class="flash-stack">
+      {% for category, message in messages %}
+      <div class="flash flash-{{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% endwith %}
+
+    {% block content %}{% endblock %}
+
+    <footer class="page-footer">
+      AI Software Factory v{{ app_version }} · Local-first and human-supervised · Approvals remain in GitHub
+    </footer>
+  </main>
+</div>
+</body>
+</html>

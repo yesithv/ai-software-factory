@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Executions{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Executions</h1>
+    <p class="page-subtitle">History of analysis runs.</p>
+  </div>
+</div>
+{% call ui.empty_state("No executions yet", "Analysis runs will be listed here once issue analysis is enabled.") %}{% endcall %}
+{% endblock %}

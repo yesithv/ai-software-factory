@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Issue #{{ number }}{% endblock %}
+{% block content %}
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="{{ url_for('issues.index') }}">Issues</a> <span aria-hidden="true">/</span> <span>#{{ number }}</span></nav>
+
+{% if not project %}
+  {% call ui.empty_state("No projects configured", "Add a project to projects.json and restart the Factory.") %}{% endcall %}
+{% elif error %}
+  <div class="page-header"><div><h1>Issue #{{ number }}</h1></div></div>
+  {{ ui.error_panel(error) }}
+{% else %}
+<div class="page-header">
+  <div>
+    <h1><span class="issue-number">#{{ issue.number }}</span> {{ issue.title }}</h1>
+    <p class="page-subtitle">
+      {{ ui.badge(issue.state|capitalize, "success" if issue.state == "open" else "neutral") }}
+      Opened by <strong>{{ issue.author or "unknown" }}</strong> · Updated <span title="{{ issue.updated_at|utc }}">{{ issue.updated_at|reltime }}</span>
+      · {{ issue.comments }} comment{{ "" if issue.comments == 1 else "s" }}
+    </p>
+  </div>
+  <div class="page-actions">{{ ui.external_link(issue.url, "Open in GitHub") }}</div>
+</div>
+
+<div class="detail-grid">
+  <section class="card source-card" aria-labelledby="original-heading">
+    <div class="card-header">
+      <h2 id="original-heading">Original issue</h2>
+      {{ ui.badge("Confirmed source: GitHub", "info") }}
+    </div>
+    <p class="muted small">Retrieved from GitHub {{ issue.retrieved_at|reltime }} ({{ issue.retrieved_at|utc }}). The Factory never edits the original issue.</p>
+    {% if issue.labels %}<p>{{ ui.label_chips(issue.labels) }}</p>{% endif %}
+    {% if issue.body %}
+      <div class="issue-body">{{ issue.body }}</div>
+    {% else %}
+      <p class="muted">This issue has no description.</p>
+    {% endif %}
+    <dl class="meta-list meta-compact">
+      <div><dt>GitHub Project status</dt><dd>{{ ui.badge("Coming later", "neutral", "Reading GitHub Project fields requires GraphQL access, planned for v0.2.") }}</dd></div>
+      <div><dt>Content hash</dt><dd><code class="hash" title="SHA-256 of title and body">{{ issue.body_hash[:12] }}</code></dd></div>
+    </dl>
+  </section>
+
+  <section class="card" aria-labelledby="analysis-heading">
+    <div class="card-header"><h2 id="analysis-heading">AI analysis</h2>{{ ui.badge("Coming later", "neutral") }}</div>
+    <p class="muted">AI-generated proposals will appear here, clearly separated from the confirmed issue text.</p>
+  </section>
+</div>
+{% endif %}
+{% endblock %}
