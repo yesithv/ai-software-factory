@@ -179,7 +179,7 @@ def test_unknown_route_uses_english_error_page(client):
     assert "Page not found" in response.get_data(as_text=True)
 
 
-def test_no_projects_shows_empty_state(tmp_path, fake_github):
+def test_no_projects_shows_empty_state(tmp_path, fake_github, fake_llm):
     from app import create_app
     from app.config import Settings
 
@@ -187,6 +187,7 @@ def test_no_projects_shows_empty_state(tmp_path, fake_github):
         Settings(instance_path=tmp_path / "inst", projects_file=tmp_path / "none.json", secret_key="k",
                  start_worker=False, testing=True),
         github_reader=fake_github,
+        llm_provider=fake_llm,
     )
     client = app.test_client()
     for path in ("/", "/issues/"):

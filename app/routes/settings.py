@@ -24,3 +24,18 @@ def test_github():
         message += f" {error_info(status.error_code).guidance}"
     flash(message, "success" if status.ok else "error")
     return redirect(url_for("settings.index"))
+
+
+@bp.post("/test-ollama")
+def test_ollama():
+    health = services().health.check_llm(force=True)
+    if health is None:
+        flash("No language model provider is configured.", "error")
+        return redirect(url_for("settings.index"))
+    message = health.message or ""
+    if not health.ok:
+        message += f" {error_info(health.error_code).guidance}"
+        if health.available_models:
+            message += f" Installed models: {', '.join(health.available_models[:8])}."
+    flash(message.strip(), "success" if health.ok else "error")
+    return redirect(url_for("settings.index"))

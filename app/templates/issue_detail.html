@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "partials/_analysis.html" as analysis with context %}
 {% block title %}Issue #{{ number }}{% endblock %}
 {% block content %}
 <nav class="breadcrumb" aria-label="Breadcrumb"><a href="{{ url_for('issues.index') }}">Issues</a> <span aria-hidden="true">/</span> <span>#{{ number }}</span></nav>
@@ -21,7 +22,7 @@
   <div class="page-actions">{{ ui.external_link(issue.url, "Open in GitHub") }}</div>
 </div>
 
-<div class="detail-grid">
+<div class="detail-grid detail-grid-analysis">
   <section class="card source-card" aria-labelledby="original-heading">
     <div class="card-header">
       <h2 id="original-heading">Original issue</h2>
@@ -40,10 +41,7 @@
     </dl>
   </section>
 
-  <section class="card" aria-labelledby="analysis-heading">
-    <div class="card-header"><h2 id="analysis-heading">AI analysis</h2>{{ ui.badge("Coming later", "neutral") }}</div>
-    <p class="muted">AI-generated proposals will appear here, clearly separated from the confirmed issue text.</p>
-  </section>
+  {{ analysis.analysis_panel(issue, proposal, outdated, model) }}
 </div>
 {% endif %}
 {% endblock %}

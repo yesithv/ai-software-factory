@@ -10,12 +10,14 @@ import json
 import socket
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any, Sequence
 
 import pytest
 
 from app import create_app
 from app.config import Settings
 from app.domain.errors import FactoryError, GitHubError
+from app.ports.llm import ChatMessage, LLMHealth, LLMResponse
 from app.schemas.issue import GitHubStatus, IssueListResult, IssueSnapshot, RateLimitInfo
 
 CSRF_TEST_TOKEN = "test-csrf-token"
@@ -124,6 +126,65 @@ class FakeGitHubReader:
         )
 
 
+def valid_analysis(**overrides) -> dict:
+    """A schema-valid model answer for the fixture issue #84 ("Do not add more obstacles.")."""
+    data = {
+        "classification": "feature",
+        "summary": "Replace lateral obstacles with jump obstacles without adding more obstacles.",
+        "observed_facts": [
+            {"statement": "The author asks to replace lateral obstacles.", "source_quote": "Replace lateral obstacles with jump obstacles"},
+        ],
+        "constraints": [
+            {"quote": "Do not add more obstacles.", "meaning": "The total number of obstacles must not increase."},
+        ],
+        "missing_information": ["Which levels are affected?"],
+        "suggested_acceptance_criteria": ["The number of obstacles per race does not increase."],
+        "questions": ["Should the tutorial also change?"],
+        "assumptions": ["Assumes the change applies to ordinary races."],
+        "duplicate_candidates": [],
+        "resolved_candidates": [],
+        "confidence": "medium",
+        "confidence_note": "The request is clear but lacks level details.",
+        "recommendation": "needs_clarification",
+        "recommendation_rationale": "Level scope is not specified.",
+    }
+    data.update(overrides)
+    return data
+
+
+class FakeLLMProvider:
+    """Scripted LLMProvider. `responses` items are JSON strings, dicts or exceptions, consumed in order."""
+
+    provider_name = "fake-llm"
+
+    def __init__(self, responses: list | None = None, *, model: str = "fake-model:1b", health: LLMHealth | None = None):
+        self.responses = list(responses) if responses is not None else [valid_analysis()]
+        self._model = model
+        self.health = health
+        self.calls: list[list[ChatMessage]] = []
+        self.health_checks = 0
+
+    @property
+    def model(self) -> str:
+        return self._model
+
+    def check_health(self) -> LLMHealth:
+        self.health_checks += 1
+        return self.health or LLMHealth(ok=True, provider=self.provider_name, base_url="http://127.0.0.1:11434",
+                                        model=self._model, version="0.0-test", model_available=True,
+                                        available_models=[self._model], message=f"Connected (fake) with {self._model}.")
+
+    def complete_json(self, messages: Sequence[ChatMessage], schema: dict[str, Any]) -> LLMResponse:
+        self.calls.append(list(messages))
+        if not self.responses:
+            raise AssertionError("FakeLLMProvider has no scripted responses left.")
+        item = self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
+        if isinstance(item, BaseException):
+            raise item
+        content = json.dumps(item) if isinstance(item, dict) else str(item)
+        return LLMResponse(content=content, model=self._model, duration_ms=5, finish_reason="stop")
+
+
 @pytest.fixture(autouse=True)
 def _block_network(request, monkeypatch):
     if request.node.get_closest_marker("live"):
@@ -172,8 +233,13 @@ def fake_github(issues) -> FakeGitHubReader:
 
 
 @pytest.fixture
-def app(settings, fake_github):
-    application = create_app(settings, github_reader=fake_github)
+def fake_llm() -> FakeLLMProvider:
+    return FakeLLMProvider()
+
+
+@pytest.fixture
+def app(settings, fake_github, fake_llm):
+    application = create_app(settings, github_reader=fake_github, llm_provider=fake_llm)
     yield application
 
 

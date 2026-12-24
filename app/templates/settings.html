@@ -38,7 +38,16 @@
       <div><dt>Model</dt><dd><code>{{ settings.ollama_model }}</code></dd></div>
       <div><dt>Request timeout</dt><dd>{{ settings.ollama_timeout_s|round(0)|int }} seconds</dd></div>
       <div><dt>Attempts per analysis</dt><dd>{{ settings.llm_max_attempts }}</dd></div>
+      <div><dt>Remote servers</dt><dd>{% if settings.ollama_allow_remote %}{{ ui.badge("Allowed", "warning") }}{% else %}{{ ui.badge("Local only", "success") }}{% endif %}</dd></div>
     </dl>
+    <form method="post" action="{{ url_for('settings.test_ollama') }}" data-disable-on-submit>
+      {{ ui.csrf_field() }}
+      <button class="btn btn-secondary" type="submit" data-busy-text="Testing Ollama…">Test Ollama connection</button>
+    </form>
+    <details class="help">
+      <summary>How to prepare Ollama</summary>
+      <p>Install Ollama for Windows, then run <code>ollama pull {{ settings.ollama_model }}</code> once. Ollama listens on <code>http://127.0.0.1:11434</code> by default. To use another model, set <code>OLLAMA_MODEL</code> in your <code>.env</code> file and restart the Factory. Issue text is only sent to this local server.</p>
+    </details>
   </section>
 
   <section class="card" aria-labelledby="project-settings">

@@ -108,5 +108,20 @@ class InputError(FactoryError):
     default_code = "INVALID_INPUT"
 
 
-class ReadOnlyViolation(RuntimeError):
+class InvalidModelOutput(LLMError):
+    """The model answered, but not with a schema-valid analysis. Keeps the raw output for debugging."""
+
+    default_code = "LLM_INVALID_OUTPUT"
+
+    def __init__(self, message: str, *, raw_output: str | None = None, attempts: int = 0, detail: str | None = None):
+        super().__init__(message, detail=detail)
+        self.raw_output = raw_output
+        self.attempts = attempts
+
+
+class PolicyViolation(RuntimeError):
+    """Raised when code attempts an operation that the Factory's safety policy forbids."""
+
+
+class ReadOnlyViolation(PolicyViolation):
     """Raised if any code path attempts a GitHub write operation (forbidden in v0.1)."""

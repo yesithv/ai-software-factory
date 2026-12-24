@@ -10,6 +10,7 @@ from .config import PROJECT_ROOT, Settings, load_settings
 from .container import build_services, services
 from .logging_setup import configure_logging, get_logger, register_secret
 from .ports.github import GitHubReader
+from .ports.llm import LLMProvider
 from .security import init_security, load_or_create_secret_key
 from .templating import register_template_helpers
 
@@ -26,7 +27,12 @@ NAV_ITEMS = [
 ]
 
 
-def create_app(settings: Settings | None = None, *, github_reader: GitHubReader | None = None) -> Flask:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    github_reader: GitHubReader | None = None,
+    llm_provider: LLMProvider | None = None,
+) -> Flask:
     if settings is None:
         load_dotenv(PROJECT_ROOT / ".env", override=False)
         settings = load_settings()
@@ -45,7 +51,7 @@ def create_app(settings: Settings | None = None, *, github_reader: GitHubReader 
         TESTING=settings.testing,
     )
 
-    app.extensions["factory"] = build_services(settings, github_reader=github_reader)
+    app.extensions["factory"] = build_services(settings, github_reader=github_reader, llm_provider=llm_provider)
 
     init_security(app)
     register_template_helpers(app)

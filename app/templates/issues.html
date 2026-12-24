@@ -59,6 +59,7 @@
         <th scope="col">Issue</th>
         <th scope="col">Labels</th>
         <th scope="col">State</th>
+        <th scope="col">AI analysis</th>
         <th scope="col">Last updated</th>
         <th scope="col"><span class="visually-hidden">Links</span></th>
       </tr>
@@ -71,6 +72,12 @@
         </td>
         <td data-label="Labels">{% if issue.labels %}{{ ui.label_chips(issue.labels) }}{% else %}<span class="muted">None</span>{% endif %}</td>
         <td data-label="State">{{ ui.badge(issue.state|capitalize, "success" if issue.state == "open" else "neutral") }}</td>
+        <td data-label="AI analysis">
+          {% set proposal = latest.get(issue.number) %}
+          {% if not proposal %}<span class="muted">Not analyzed</span>
+          {% elif proposal.is_outdated_for(issue.body_hash) %}{{ ui.badge("Outdated", "warning", "The issue changed after the last analysis.") }}
+          {% else %}<a href="{{ url_for('issues.detail', number=issue.number, _anchor='analysis') }}">{{ ui.badge(proposal.recommendation_label, "ai", "AI proposal, pending approval") }}</a>{% endif %}
+        </td>
         <td data-label="Last updated"><span title="{{ issue.updated_at|utc }}">{{ issue.updated_at|reltime }}</span></td>
         <td data-label="Links">{{ ui.external_link(issue.url, "GitHub") }}</td>
       </tr>

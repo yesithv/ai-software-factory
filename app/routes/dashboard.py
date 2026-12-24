@@ -12,4 +12,5 @@ bp = Blueprint("dashboard", __name__)
 def index():
     project = active_project()
     view = services().issues.list_issues(project) if project else None
-    return render_template("dashboard.html", project=project, view=view)
+    llm_health = services().health.check_llm()
+    return render_template("dashboard.html", project=project, view=view, llm_health=llm_health)

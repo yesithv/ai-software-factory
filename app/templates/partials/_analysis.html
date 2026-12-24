@@ -1,0 +1,202 @@
+{# AI analysis panel. Everything in this panel is an AI-generated proposal, never a confirmed requirement. #}
+{% import "partials/_ui.html" as ui with context %}
+
+{% macro quote_status(quote) -%}
+{%- if quote.status == "verified" -%}
+{{ ui.badge("Exact quote", "success", "This text appears in the original issue.") }}
+{%- elif quote.status == "approximate" -%}
+{{ ui.badge("Approximate quote", "warning", "Similar to the original issue text (similarity %d%%). Compare it with the original wording."|format((quote.similarity * 100)|round|int)) }}
+{%- else -%}
+{{ ui.badge("Not found in the issue", "danger", "The model attributed this to the issue, but the text could not be found. Treat it as unverified.") }}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro quote_block(quote) -%}
+<blockquote class="evidence-quote{{ ' is-unverified' if quote.status == 'not_found' else '' }}">
+  {%- if quote.status == "approximate" and quote.original_text %}
+  <p>{{ quote.original_text }}</p>
+  <footer>{{ quote_status(quote) }}
+    <span class="small">Showing the original issue text. The model's copy differed: <q>{{ quote.text }}</q></span>
+  </footer>
+  {%- else %}
+  <p>{{ quote.text }}</p>
+  <footer>{{ quote_status(quote) }}</footer>
+  {%- endif %}
+</blockquote>
+{%- endmacro %}
+
+{% macro suggestion_list(items, empty_text) -%}
+{% if items %}
+<ul class="suggestion-list">{% for item in items %}<li>{{ item }}</li>{% endfor %}</ul>
+{% else %}
+<p class="muted small">{{ empty_text }}</p>
+{% endif %}
+{%- endmacro %}
+
+{% macro analyze_form(number, model, label) -%}
+<form method="post" action="{{ url_for('issues.analyze', number=number) }}" class="analyze-form" data-disable-on-submit>
+  {{ ui.csrf_field() }}
+  <button class="btn btn-primary" type="submit" data-busy-text="Analyzing with {{ model }}… this can take a minute">{{ ui.icon("spark") }}<span>{{ label }}</span></button>
+  <span class="muted small">Runs locally with <code>{{ model }}</code>. Nothing is written to GitHub.</span>
+</form>
+{%- endmacro %}
+
+{% macro analysis_panel(issue, proposal, outdated, model) -%}
+<section class="card analysis-card" id="analysis" aria-labelledby="analysis-heading">
+  <div class="card-header">
+    <h2 id="analysis-heading">AI analysis</h2>
+    {% if proposal %}
+    <span class="badge-group">{{ ui.badge("AI-generated", "ai") }}{{ ui.badge("Proposed", "ai") }}{{ ui.badge("Not approved", "warning") }}</span>
+    {% endif %}
+  </div>
+
+  {% if not proposal %}
+    {% call ui.empty_state("No analysis yet", "Ask the local model to review this issue. The result is a proposal for a human to review, kept separate from the original issue.") %}
+      {{ analyze_form(issue.number, model, "Analyze issue") }}
+    {% endcall %}
+  {% else %}
+  <div class="banner banner-approval" role="note">
+    {{ ui.icon("lock") }}
+    <p><strong>Pending approval.</strong> This is an AI proposal, not a confirmed requirement. Approvals and scope decisions happen in GitHub; the Factory does not approve anything.</p>
+  </div>
+
+  {% if outdated %}
+  <div class="banner banner-warning" role="status">
+    {{ ui.icon("alert") }}
+    <p><strong>Outdated.</strong> The issue changed after this analysis was created. Run the analysis again before relying on it.</p>
+  </div>
+  {% endif %}
+
+  {% if proposal.warnings %}
+  <div class="banner banner-warning" role="status">
+    {{ ui.icon("alert") }}
+    <div>
+      <p><strong>Review warnings</strong></p>
+      <ul class="warning-list">{% for warning in proposal.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+    </div>
+  </div>
+  {% endif %}
+
+  <dl class="meta-list meta-compact analysis-overview">
+    <div><dt>Classification</dt><dd>{{ ui.badge(proposal.classification_label, "ai") }}</dd></div>
+    <div><dt>Recommendation</dt><dd>{{ ui.badge(proposal.recommendation_label, "ai") }}</dd></div>
+    <div><dt>Confidence</dt><dd>{{ ui.badge(proposal.confidence|capitalize, "ai") }}</dd></div>
+    <div><dt>Analyzed</dt><dd><span title="{{ proposal.created_at|utc }}">{{ proposal.created_at|reltime }}</span></dd></div>
+  </dl>
+
+  <div class="analysis-section">
+    <h3>AI summary</h3>
+    <p>{{ proposal.summary }}</p>
+    {% if proposal.recommendation_rationale %}<p class="muted small"><strong>Why this recommendation:</strong> {{ proposal.recommendation_rationale }}</p>{% endif %}
+  </div>
+
+  <div class="analysis-group group-traced">
+    <div class="group-header">
+      <h3>Traced to the issue</h3>
+      {{ ui.badge("Checked against the original text", "info") }}
+    </div>
+    <p class="muted small">Statements the model says come from the issue. Each quote was compared with the original issue text.</p>
+
+    <h4>Constraints</h4>
+    {% if proposal.constraints %}
+    <ul class="evidence-list">
+      {% for constraint in proposal.constraints %}
+      <li class="constraint-item">
+        <p class="evidence-statement">{{ constraint.meaning }}</p>
+        {{ quote_block(constraint.quote) }}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted small">No explicit constraints were identified. Check the original issue for limitations.</p>
+    {% endif %}
+
+    <h4>Observed facts</h4>
+    {% if proposal.observed_facts %}
+    <ul class="evidence-list">
+      {% for fact in proposal.observed_facts %}
+      <li>
+        <p class="evidence-statement">{{ fact.statement }}</p>
+        {{ quote_block(fact.quote) }}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted small">No facts were extracted.</p>
+    {% endif %}
+  </div>
+
+  <div class="analysis-group group-suggestions">
+    <div class="group-header">
+      <h3>AI suggestions</h3>
+      {{ ui.badge("Proposals — not confirmed", "ai") }}
+    </div>
+    <h4>Missing information</h4>
+    {{ suggestion_list(proposal.missing_information, "The model did not identify missing information.") }}
+    <h4>Suggested acceptance criteria</h4>
+    {{ suggestion_list(proposal.suggested_acceptance_criteria, "No acceptance criteria were suggested.") }}
+    <h4>Clarification questions</h4>
+    {{ suggestion_list(proposal.questions, "No clarification questions were suggested.") }}
+  </div>
+
+  <div class="analysis-group group-uncertainty">
+    <div class="group-header">
+      <h3>Assumptions and uncertainty</h3>
+      {{ ui.badge("Needs verification", "warning") }}
+    </div>
+    {{ suggestion_list(proposal.assumptions, "The model did not report assumptions.") }}
+    {% if proposal.confidence_note %}<p class="small"><strong>Confidence note:</strong> {{ proposal.confidence_note }}</p>{% endif %}
+  </div>
+
+  <div class="analysis-group group-related">
+    <div class="group-header"><h3>Related work</h3></div>
+    <h4>Possible duplicates</h4>
+    {% if proposal.duplicate_candidates %}
+    <ul class="suggestion-list">
+      {% for ref in proposal.duplicate_candidates %}
+      <li>{{ ui.external_link(ref.url, "#%d %s"|format(ref.number, ref.title or "")) }} — {{ ref.reason }}</li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted small">No duplicates found among the {{ proposal.evidence.other_open_issues|length }} other open issues that were checked.</p>
+    {% endif %}
+    <h4>Possibly resolved by</h4>
+    {% if proposal.resolved_candidates %}
+    <ul class="suggestion-list">
+      {% for ref in proposal.resolved_candidates %}
+      <li>{{ ui.external_link(ref.url, "#%d"|format(ref.number)) }} — {{ ref.reason }}</li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted small">No evidence of existing work. Pull request search is planned for a later version.</p>
+    {% endif %}
+    {% if proposal.discarded_references %}
+    <details class="help">
+      <summary>{{ proposal.discarded_references|length }} reference{{ "" if proposal.discarded_references|length == 1 else "s" }} discarded for lack of evidence</summary>
+      <ul class="suggestion-list">
+        {% for ref in proposal.discarded_references %}
+        <li><strong>#{{ ref.number }}</strong> — {{ ref.discard_reason }} <span class="muted">Model's reason: {{ ref.reason }}</span></li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+  </div>
+
+  <details class="help provenance">
+    <summary>Provenance and traceability</summary>
+    <dl class="meta-list meta-compact">
+      <div><dt>Provider / model</dt><dd>{{ proposal.provider }} / <code>{{ proposal.model }}</code></dd></div>
+      <div><dt>Prompt version</dt><dd><code>{{ proposal.prompt_version }}</code></dd></div>
+      <div><dt>Created</dt><dd>{{ proposal.created_at|utc }}</dd></div>
+      <div><dt>Duration</dt><dd>{{ proposal.duration_ms|duration }} · {{ proposal.attempts }} attempt{{ "" if proposal.attempts == 1 else "s" }}</dd></div>
+      <div><dt>Issue version analyzed</dt><dd><code class="hash" title="SHA-256 of the issue title and body at analysis time">{{ proposal.issue_body_hash[:12] }}</code> (updated {{ proposal.issue_updated_at|utc }})</dd></div>
+      <div><dt>Proposal content hash</dt><dd><code class="hash" title="Used by the future approval gate to detect changes">{{ proposal.content_hash[:12] }}</code></dd></div>
+      <div><dt>Evidence used</dt><dd>Issue text{% if proposal.evidence.issue_truncated %} (truncated){% endif %}, titles of {{ proposal.evidence.other_open_issues|length }} other open issues</dd></div>
+      <div><dt>Approval status</dt><dd>{{ ui.badge("Pending", "warning") }} <span class="muted small">Approvals happen in GitHub</span></dd></div>
+    </dl>
+  </details>
+
+  {{ analyze_form(issue.number, model, "Analyze again") }}
+  {% endif %}
+</section>
+{%- endmacro %}
