@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}{% if project %}Edit {{ project.name }}{% else %}Add project{% endif %}{% endblock %}
+
+{% macro field(name, label, help=None, type="text", required=False, attrs="") -%}
+<div class="field{% if errors.get(name) %} has-error{% endif %}">
+  <label for="{{ name }}">{{ label }}{% if required %} <span class="required" aria-hidden="true">*</span>{% endif %}</label>
+  {% if type == "textarea" %}
+  <textarea id="{{ name }}" name="{{ name }}" rows="3"{% if errors.get(name) %} aria-invalid="true"{% endif %}{% if help or errors.get(name) %} aria-describedby="{{ name }}-help"{% endif %} {{ attrs|safe }}>{{ values.get(name, "") }}</textarea>
+  {% else %}
+  <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ values.get(name, '') }}"{% if required %} required{% endif %}{% if errors.get(name) %} aria-invalid="true"{% endif %}{% if help or errors.get(name) %} aria-describedby="{{ name }}-help"{% endif %} {{ attrs|safe }}>
+  {% endif %}
+  {% if errors.get(name) %}
+  <p class="field-error" id="{{ name }}-help">{{ errors[name] }}</p>
+  {% elif help %}
+  <p class="field-help" id="{{ name }}-help">{{ help }}</p>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{% block content %}
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="{{ url_for('projects.index') }}">Projects</a> <span aria-hidden="true">/</span> <span>{% if project %}{{ project.name }}{% else %}New project{% endif %}</span></nav>
+<div class="page-header">
+  <div>
+    <h1>{% if project %}Edit {{ project.name }}{% else %}Add project{% endif %}</h1>
+    <p class="page-subtitle">Projects are configuration only. The Factory reads issues from the repository and never writes to it in v0.1.</p>
+  </div>
+</div>
+
+{% if errors %}
+<div class="alert alert-error" role="alert">
+  <div class="alert-icon">{{ ui.icon("alert") }}</div>
+  <div>
+    <h2 class="alert-title">The project was not saved</h2>
+    <p>Correct the highlighted fields and try again.</p>
+  </div>
+</div>
+{% endif %}
+
+<form class="card form-card" method="post" novalidate>
+  {{ ui.csrf_field() }}
+  <div class="form-grid">
+    {{ field("name", "Project name", "Shown in the navigation, for example Run For Win.", required=True, attrs='maxlength="80"') }}
+    {% if project %}
+    <div class="field">
+      <span class="field-label">Slug</span>
+      <p class="field-static"><code>{{ project.slug }}</code></p>
+      <p class="field-help">The slug identifies the project in the execution history and cannot be changed.</p>
+    </div>
+    {% else %}
+    {{ field("slug", "Slug", "Optional. Lowercase letters, numbers and hyphens. Generated from the name when empty.", attrs='maxlength="50" autocomplete="off"') }}
+    {% endif %}
+    {{ field("repository", "GitHub repository", "Format owner/repository, for example yesithv/lego-custom-character.", required=True, attrs='autocomplete="off" spellcheck="false"') }}
+    {{ field("stack", "Technology stack", "A short identifier such as flutter, python-flask or spring-boot.", attrs='maxlength="30" spellcheck="false"') }}
+    {{ field("dev_branch", "Development branch", "Where future automated work will be proposed.", required=True, attrs='spellcheck="false"') }}
+    {{ field("stable_branch", "Stable branch", "The protected release branch. The Factory never merges into it.", required=True, attrs='spellcheck="false"') }}
+    {{ field("max_batch_size", "Maximum batch size", "How many issues one batch analysis may include (1 to %d)."|format(max_batch), type="number", required=True, attrs='min="1" max="%d" step="1"'|format(max_batch)) }}
+    {{ field("github_project_url", "GitHub Project URL", "Optional link to the project board, for example https://github.com/users/you/projects/1.", type="url", attrs='spellcheck="false"') }}
+  </div>
+  {{ field("description", "Description", "Optional. Up to 500 characters.", type="textarea", attrs='maxlength="500"') }}
+  <div class="form-actions">
+    <button class="btn btn-primary" type="submit">{% if project %}Save changes{% else %}Add project{% endif %}</button>
+    <a class="btn btn-ghost" href="{{ url_for('projects.index') }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

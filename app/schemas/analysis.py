@@ -20,6 +20,7 @@ Confidence = Literal["low", "medium", "high"]
 Recommendation = Literal["ready_for_human_review", "needs_clarification", "possible_duplicate", "not_actionable"]
 QuoteStatus = Literal["verified", "approximate", "not_found"]
 ApprovalStatus = Literal["pending"]
+AnalysisStatus = Literal["current", "superseded"]
 
 LIST_LIMITS: dict[str, int] = {
     "observed_facts": 10,
@@ -203,10 +204,13 @@ class AnalysisProposal(BaseModel):
     evidence: EvidenceSummary = Field(default_factory=EvidenceSummary)
 
     approval_status: ApprovalStatus = "pending"
+    analysis_status: AnalysisStatus = "current"
+    run_id: int | None = None
     content_hash: str = ""
 
     HASH_EXCLUDED_FIELDS: ClassVar[set[str]] = {
         "proposal_id", "created_at", "duration_ms", "attempts", "content_hash", "approval_status",
+        "analysis_status", "run_id",
     }
 
     def compute_content_hash(self) -> str:
@@ -219,6 +223,10 @@ class AnalysisProposal(BaseModel):
 
     def is_outdated_for(self, current_body_hash: str) -> bool:
         return self.issue_body_hash != current_body_hash
+
+    @property
+    def is_current(self) -> bool:
+        return self.analysis_status == "current"
 
     @property
     def classification_label(self) -> str:

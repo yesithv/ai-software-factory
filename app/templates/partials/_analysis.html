@@ -46,7 +46,7 @@
   <div class="card-header">
     <h2 id="analysis-heading">AI analysis</h2>
     {% if proposal %}
-    <span class="badge-group">{{ ui.badge("AI-generated", "ai") }}{{ ui.badge("Proposed", "ai") }}{{ ui.badge("Not approved", "warning") }}</span>
+    <span class="badge-group">{{ ui.badge("AI-generated", "ai") }}{{ ui.badge("Proposed", "ai") }}{{ ui.badge("Not approved", "warning") }}{% if not proposal.is_current %}{{ ui.badge("Superseded", "neutral") }}{% endif %}</span>
     {% endif %}
   </div>
 
@@ -55,6 +55,13 @@
       {{ analyze_form(issue.number, model, "Analyze issue") }}
     {% endcall %}
   {% else %}
+  {% if not proposal.is_current %}
+  <div class="banner banner-info" role="status">
+    {{ ui.icon("history") }}
+    <p><strong>Earlier analysis.</strong> A newer analysis of this issue replaced this one. It is kept for traceability. <a href="{{ url_for('issues.detail', number=issue.number, _anchor='analysis') }}">View the current analysis</a></p>
+  </div>
+  {% endif %}
+
   <div class="banner banner-approval" role="note">
     {{ ui.icon("lock") }}
     <p><strong>Pending approval.</strong> This is an AI proposal, not a confirmed requirement. Approvals and scope decisions happen in GitHub; the Factory does not approve anything.</p>
@@ -185,6 +192,10 @@
   <details class="help provenance">
     <summary>Provenance and traceability</summary>
     <dl class="meta-list meta-compact">
+      <div><dt>Analysis status</dt><dd>{% if proposal.is_current %}{{ ui.badge("Current", "info") }}{% else %}{{ ui.badge("Superseded", "neutral") }}{% endif %}{% if outdated %} {{ ui.badge("Outdated", "warning") }}{% endif %}</dd></div>
+      <div><dt>Approval status</dt><dd>{{ ui.badge("Pending", "warning") }} <span class="muted small">Approvals happen in GitHub</span></dd></div>
+      {% if proposal.run_id %}<div><dt>Execution</dt><dd><a href="{{ url_for('runs.detail', run_id=proposal.run_id) }}">Execution #{{ proposal.run_id }}</a></dd></div>{% endif %}
+      <div><dt>Proposal ID</dt><dd><code class="hash">{{ proposal.proposal_id }}</code></dd></div>
       <div><dt>Provider / model</dt><dd>{{ proposal.provider }} / <code>{{ proposal.model }}</code></dd></div>
       <div><dt>Prompt version</dt><dd><code>{{ proposal.prompt_version }}</code></dd></div>
       <div><dt>Created</dt><dd>{{ proposal.created_at|utc }}</dd></div>
@@ -192,7 +203,6 @@
       <div><dt>Issue version analyzed</dt><dd><code class="hash" title="SHA-256 of the issue title and body at analysis time">{{ proposal.issue_body_hash[:12] }}</code> (updated {{ proposal.issue_updated_at|utc }})</dd></div>
       <div><dt>Proposal content hash</dt><dd><code class="hash" title="Used by the future approval gate to detect changes">{{ proposal.content_hash[:12] }}</code></dd></div>
       <div><dt>Evidence used</dt><dd>Issue text{% if proposal.evidence.issue_truncated %} (truncated){% endif %}, titles of {{ proposal.evidence.other_open_issues|length }} other open issues</dd></div>
-      <div><dt>Approval status</dt><dd>{{ ui.badge("Pending", "warning") }} <span class="muted small">Approvals happen in GitHub</span></dd></div>
     </dl>
   </details>
 

@@ -55,7 +55,15 @@ def verify_quote(quote: str, source: str) -> VerifiedQuote:
     quote_len = len(normalized_quote.split())
     matcher = SequenceMatcher(autojunk=False)
     matcher.set_seq2(normalized_quote)
-    best_ratio, best_span = 0.0, None
+
+    def span_ratio(start: int, end: int) -> float:
+        candidate = " ".join(word for word in normalized_words[start:end] if word)
+        if not candidate:
+            return 0.0
+        matcher.set_seq1(candidate)
+        return matcher.ratio()
+
+    best_ratio, best_start, best_end = 0.0, 0, 0
     for size in range(max(1, quote_len - 2), quote_len + 3):
         for start in range(0, max(0, len(words) - size) + 1):
             candidate = " ".join(word for word in normalized_words[start:start + size] if word)
@@ -66,13 +74,27 @@ def verify_quote(quote: str, source: str) -> VerifiedQuote:
                 continue
             ratio = matcher.ratio()
             if ratio > best_ratio:
-                best_ratio, best_span = ratio, " ".join(words[start:start + size])
+                best_ratio, best_start, best_end = ratio, start, start + size
+
+    # Corrupted characters can split or merge words, so the window search may be off by a few words at
+    # either edge. Move each edge one word at a time while the similarity strictly improves.
+    improved = best_ratio > 0
+    while improved:
+        improved = False
+        for start, end in ((best_start + 1, best_end), (best_start, best_end - 1),
+                           (best_start - 1, best_end), (best_start, best_end + 1)):
+            if 0 <= start < end <= len(words):
+                ratio = span_ratio(start, end)
+                if ratio > best_ratio:
+                    best_ratio, best_start, best_end, improved = ratio, start, end, True
+                    break
+
     status = "approximate" if best_ratio >= APPROXIMATE_THRESHOLD else "not_found"
     return VerifiedQuote(
         text=quote,
         status=status,
         similarity=round(best_ratio, 3),
-        original_text=best_span if status == "approximate" else None,
+        original_text=" ".join(words[best_start:best_end]) if status == "approximate" else None,
     )
 
 

@@ -10,25 +10,38 @@ from .adapters.github_rest import GitHubRestReader
 from .adapters.ollama import OllamaProvider
 from .adapters.tls import build_ssl_context
 from .config import Settings
+from .db.database import Database
+from .db.projects import SqlProjectRepository
+from .db.proposals import SqlProposalStore
+from .db.runs import RunRepository
+from .logging_setup import get_logger
 from .ports.github import GitHubReader
 from .ports.llm import LLMProvider
 from .services.analysis_service import AnalysisService
+from .services.execution_service import ExecutionService
 from .services.health_service import HealthService
 from .services.issue_service import IssueService
-from .services.project_service import JsonProjectRegistry
-from .services.proposal_store import InMemoryProposalStore, ProposalStore
+from .services.project_service import load_projects_file
+
+log = get_logger("container")
 
 
 @dataclass
 class Services:
     settings: Settings
+    db: Database
     github: GitHubReader
     llm: LLMProvider
-    projects: JsonProjectRegistry
+    projects: SqlProjectRepository
     issues: IssueService
     health: HealthService
     analysis: AnalysisService
-    proposals: ProposalStore
+    proposals: SqlProposalStore
+    runs: RunRepository
+    execution: ExecutionService
+
+    def close(self) -> None:
+        self.db.dispose()
 
 
 def build_services(
@@ -50,15 +63,30 @@ def build_services(
         timeout_s=settings.ollama_timeout_s,
         allow_remote=settings.ollama_allow_remote,
     )
+    db = Database(settings.resolved_database_url)
+    db.init_schema()
+    projects = SqlProjectRepository(db)
+    if projects.count() == 0:
+        seeded = projects.seed(load_projects_file(settings.projects_file))
+        if seeded:
+            log.info("Registered %d project(s) from %s", seeded, settings.projects_file.name)
+    analysis = AnalysisService(github, llm, max_attempts=settings.llm_max_attempts)
+    proposals = SqlProposalStore(db)
+    runs = RunRepository(db)
+    execution = ExecutionService(analysis, runs, proposals)
+    execution.recover_interrupted()
     return Services(
         settings=settings,
+        db=db,
         github=github,
         llm=llm,
-        projects=JsonProjectRegistry(settings.projects_file),
+        projects=projects,
         issues=IssueService(github),
         health=HealthService(github, llm),
-        analysis=AnalysisService(github, llm, max_attempts=settings.llm_max_attempts),
-        proposals=InMemoryProposalStore(),
+        analysis=analysis,
+        proposals=proposals,
+        runs=runs,
+        execution=execution,
     )
 
 

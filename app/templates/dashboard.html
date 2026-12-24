@@ -14,7 +14,7 @@
 </div>
 
 {% if not project %}
-  {% call ui.empty_state("No projects configured", "Add a project to projects.json and restart the Factory.") %}{% endcall %}
+  {{ ui.no_projects() }}
 {% else %}
 
 <section class="grid grid-2" aria-label="Project summary">

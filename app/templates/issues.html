@@ -16,7 +16,7 @@
 </div>
 
 {% if not project %}
-  {% call ui.empty_state("No projects configured", "Add a project to projects.json and restart the Factory.") %}{% endcall %}
+  {{ ui.no_projects() }}
 {% elif view.error %}
   {{ ui.error_panel(view.error, "Issues could not be retrieved") }}
 {% else %}
@@ -75,8 +75,11 @@
         <td data-label="AI analysis">
           {% set proposal = latest.get(issue.number) %}
           {% if not proposal %}<span class="muted">Not analyzed</span>
-          {% elif proposal.is_outdated_for(issue.body_hash) %}{{ ui.badge("Outdated", "warning", "The issue changed after the last analysis.") }}
-          {% else %}<a href="{{ url_for('issues.detail', number=issue.number, _anchor='analysis') }}">{{ ui.badge(proposal.recommendation_label, "ai", "AI proposal, pending approval") }}</a>{% endif %}
+          {% else %}<div>
+            {% if proposal.is_outdated_for(issue.body_hash) %}{{ ui.badge("Outdated", "warning", "The issue changed after the last analysis.") }}
+            {% else %}<a href="{{ url_for('issues.detail', number=issue.number, _anchor='analysis') }}">{{ ui.badge(proposal.recommendation_label, "ai", "AI proposal, pending approval") }}</a>{% endif %}
+            <span class="muted small cell-sub" title="{{ proposal.created_at|utc }}">Analyzed {{ proposal.created_at|reltime }}</span>
+          </div>{% endif %}
         </td>
         <td data-label="Last updated"><span title="{{ issue.updated_at|utc }}">{{ issue.updated_at|reltime }}</span></td>
         <td data-label="Links">{{ ui.external_link(issue.url, "GitHub") }}</td>

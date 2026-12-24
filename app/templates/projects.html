@@ -6,10 +6,11 @@
     <h1>Projects</h1>
     <p class="page-subtitle">Repositories managed by the Factory. Any GitHub repository can be added; no project is hardcoded.</p>
   </div>
+  {% if projects %}<div class="page-actions"><a class="btn btn-primary" href="{{ url_for('projects.create') }}">Add project</a></div>{% endif %}
 </div>
 
 {% if not projects %}
-  {% call ui.empty_state("No projects configured", "Add a project to projects.json and restart the Factory.") %}{% endcall %}
+  {{ ui.no_projects() }}
 {% else %}
 <div class="grid grid-2">
   {% for project in projects %}
@@ -26,13 +27,16 @@
       <div><dt>Max batch size</dt><dd>{{ project.max_batch_size }} issues per run</dd></div>
       <div><dt>GitHub Project</dt><dd>{% if project.github_project_url %}{{ ui.external_link(project.github_project_url, "Open board") }}{% else %}<span class="muted">Not configured</span>{% endif %}</dd></div>
     </dl>
-    {% if not active_project or project.slug != active_project.slug %}
-    <form method="post" action="{{ url_for('projects.activate') }}">
-      {{ ui.csrf_field() }}
-      <input type="hidden" name="slug" value="{{ project.slug }}">
-      <button class="btn btn-secondary" type="submit">Set as active project</button>
-    </form>
-    {% endif %}
+    <div class="card-actions">
+      {% if not active_project or project.slug != active_project.slug %}
+      <form method="post" action="{{ url_for('projects.activate') }}">
+        {{ ui.csrf_field() }}
+        <input type="hidden" name="slug" value="{{ project.slug }}">
+        <button class="btn btn-secondary" type="submit">Set as active project</button>
+      </form>
+      {% endif %}
+      <a class="btn btn-ghost" href="{{ url_for('projects.edit', slug=project.slug) }}">Edit<span class="visually-hidden"> {{ project.name }}</span></a>
+    </div>
   </article>
   {% endfor %}
 </div>

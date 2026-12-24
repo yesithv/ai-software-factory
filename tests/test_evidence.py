@@ -32,6 +32,35 @@ def test_empty_quote_is_not_found():
     assert ev.verify_quote("   ", ISSUE_84_BODY).status == "not_found"
 
 
+REAL_84_BODY = (
+    "Durante la carrera, luego de pasar el tutorial, la mayoría de los obstáculos son de moverse de lado a lado, "
+    "pero no se ven obstáculos de agacharse y saltar, únicamente se ven este tipo de obstáculos cuando se llega "
+    "hasta el jefe del mundo.\n\nHay que cambiar tantos obstáculos de moverse por obtáculos de saltar y agacharse, "
+    "pero ojo, no agregar más cantidad de obstáculos sino cambiarlos los tipos de obstáculos, para que la carrera "
+    "sea más emosionante"
+)
+
+
+def test_approximate_quote_with_corrupted_accents_shows_exactly_the_matching_span():
+    # llama3.2 sometimes corrupts accented characters ("á" -> "¬"), which splits words when normalizing.
+    model_copy = ("Durante la carrera, luego de pasar el tutorial, la mayoría de los obst¬culos son de moverse de "
+                  "lado a lado, pero no se ven obst¬culos de agacharse y saltar, únicamente se ven este tipo de "
+                  "obst¬culos cuando se llega hasta el jefe del mundo.")
+    quote = ev.verify_quote(model_copy, REAL_84_BODY)
+    assert quote.status == "approximate"
+    assert quote.original_text == (
+        "Durante la carrera, luego de pasar el tutorial, la mayoría de los obstáculos son de moverse de lado a lado, "
+        "pero no se ven obstáculos de agacharse y saltar, únicamente se ven este tipo de obstáculos cuando se llega "
+        "hasta el jefe del mundo."
+    )
+
+
+def test_short_corrupted_quote_does_not_absorb_neighbouring_words():
+    quote = ev.verify_quote("no agregar más cantidad de obst¬culos", REAL_84_BODY)
+    assert quote.status == "approximate"
+    assert quote.original_text == "no agregar más cantidad de obstáculos"
+
+
 def test_references_are_kept_only_with_retrieved_evidence():
     issue = make_issue(84, "Obstacles", ISSUE_84_BODY)
     others = [make_issue(86, "Pause crash"), make_issue(87, "Leaderboard")]

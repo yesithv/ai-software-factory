@@ -4,8 +4,88 @@
 <div class="page-header">
   <div>
     <h1>Executions</h1>
-    <p class="page-subtitle">History of analysis runs.</p>
+    <p class="page-subtitle">History of analysis runs: state, timing, model and errors. Runs never write to GitHub.</p>
   </div>
 </div>
-{% call ui.empty_state("No executions yet", "Analysis runs will be listed here once issue analysis is enabled.") %}{% endcall %}
+
+<form class="filters filters-runs card" method="get" action="{{ url_for('runs.index') }}">
+  <div class="field">
+    <label for="state">State</label>
+    <select id="state" name="state">
+      {% for key, item in state_filters.items() %}<option value="{{ key }}"{% if key == state_key %} selected{% endif %}>{{ item[0] }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="project">Project</label>
+    <select id="project" name="project">
+      <option value="">All projects</option>
+      {% for item in all_projects %}<option value="{{ item.slug }}"{% if item.slug == project_slug %} selected{% endif %}>{{ item.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field-actions">
+    <button class="btn btn-primary" type="submit">Apply filters</button>
+    {% if state_key or project_slug %}<a class="btn btn-ghost" href="{{ url_for('runs.index') }}">Clear</a>{% endif %}
+  </div>
+</form>
+
+{% if not runs %}
+  {% if state_key or project_slug %}
+    {% call ui.empty_state("No matching executions", "No runs match these filters. Clear the filters to see the full history.") %}{% endcall %}
+  {% else %}
+    {% call ui.empty_state("No executions yet", "Open an issue and click Analyze issue. Every analysis is recorded here, including failures.") %}
+      <p><a class="btn btn-secondary" href="{{ url_for('issues.index') }}">Go to issues</a></p>
+    {% endcall %}
+  {% endif %}
+{% else %}
+<p class="result-meta" role="status">{{ total }} execution{{ "" if total == 1 else "s" }}{% if pages > 1 %} · Page {{ page }} of {{ pages }}{% endif %}</p>
+<div class="table-wrap">
+  <table class="table table-responsive">
+    <caption class="visually-hidden">Analysis executions</caption>
+    <thead>
+      <tr>
+        <th scope="col">Execution</th>
+        <th scope="col">Issue</th>
+        <th scope="col">State</th>
+        <th scope="col">Started</th>
+        <th scope="col">Duration</th>
+        <th scope="col">Model</th>
+        <th scope="col">Result</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for run in runs %}
+      <tr>
+        <td data-label="Execution"><div><a class="issue-link" href="{{ url_for('runs.detail', run_id=run.id) }}">#{{ run.id }}</a> <span class="muted small">{{ run.trigger_label }}</span></div></td>
+        <td data-label="Issue">
+          <div><span class="issue-number">#{{ run.issue_number }}</span> {{ run.issue_title or "" }}
+          <span class="muted small cell-sub">{{ run.project_name }}</span></div>
+        </td>
+        <td data-label="State">{{ ui.run_state_badge(run) }}</td>
+        <td data-label="Started"><span title="{{ (run.started_at or run.queued_at)|utc }}">{{ (run.started_at or run.queued_at)|reltime }}</span></td>
+        <td data-label="Duration">{{ run.duration_ms|duration }}</td>
+        <td data-label="Model"><code>{{ run.model }}</code></td>
+        <td data-label="Result"><div>
+          {%- if run.state.value == "succeeded" -%}
+            Proposal created{% if run.warnings_count %} · {{ run.warnings_count }} warning{{ "" if run.warnings_count == 1 else "s" }}{% endif %}
+          {%- elif run.error_code -%}
+            <code>{{ run.error_code }}</code>
+          {%- elif run.progress -%}
+            {{ run.progress }}
+          {%- else -%}
+            <span class="muted">—</span>
+          {%- endif -%}
+        </div></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if pages > 1 %}
+<nav class="pagination" aria-label="Pagination">
+  {% if page > 1 %}<a class="btn btn-secondary btn-small" href="{{ url_for('runs.index', state=state_key or None, project=project_slug or None, page=page - 1) }}">Previous</a>{% endif %}
+  <span class="muted small">Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a class="btn btn-secondary btn-small" href="{{ url_for('runs.index', state=state_key or None, project=project_slug or None, page=page + 1) }}">Next</a>{% endif %}
+</nav>
+{% endif %}
+{% endif %}
 {% endblock %}

@@ -241,6 +241,7 @@ def fake_llm() -> FakeLLMProvider:
 def app(settings, fake_github, fake_llm):
     application = create_app(settings, github_reader=fake_github, llm_provider=fake_llm)
     yield application
+    application.extensions["factory"].close()
 
 
 @pytest.fixture

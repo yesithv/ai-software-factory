@@ -5,7 +5,7 @@
 <nav class="breadcrumb" aria-label="Breadcrumb"><a href="{{ url_for('issues.index') }}">Issues</a> <span aria-hidden="true">/</span> <span>#{{ number }}</span></nav>
 
 {% if not project %}
-  {% call ui.empty_state("No projects configured", "Add a project to projects.json and restart the Factory.") %}{% endcall %}
+  {{ ui.no_projects() }}
 {% elif error %}
   <div class="page-header"><div><h1>Issue #{{ number }}</h1></div></div>
   {{ ui.error_panel(error) }}
@@ -21,6 +21,18 @@
   </div>
   <div class="page-actions">{{ ui.external_link(issue.url, "Open in GitHub") }}</div>
 </div>
+
+{% if failed_run %}
+<div class="alert alert-error" role="alert">
+  <div class="alert-icon">{{ ui.icon("alert") }}</div>
+  <div>
+    <h2 class="alert-title">The latest analysis {{ "was interrupted" if failed_run.state.value == "interrupted" else "failed" }}</h2>
+    <p>{{ failed_run.failure.message if failed_run.failure else "The execution did not finish." }}</p>
+    {% if failed_run.failure %}<p><strong>How to fix it:</strong> {{ failed_run.failure.info.guidance }}</p>{% endif %}
+    <p class="alert-meta">{% if failed_run.error_code %}Error code: <code>{{ failed_run.error_code }}</code> · {% endif %}<a href="{{ url_for('runs.detail', run_id=failed_run.id) }}">View execution #{{ failed_run.id }}</a>{% if proposal %} · The analysis below comes from an earlier successful execution.{% endif %}</p>
+  </div>
+</div>
+{% endif %}
 
 <div class="detail-grid detail-grid-analysis">
   <section class="card source-card" aria-labelledby="original-heading">
@@ -41,7 +53,37 @@
     </dl>
   </section>
 
-  {{ analysis.analysis_panel(issue, proposal, outdated, model) }}
+  <div class="analysis-column">
+    {{ analysis.analysis_panel(issue, proposal, outdated, model) }}
+
+    {% if history %}
+    <section class="card history-card" aria-labelledby="history-heading">
+      <div class="card-header">
+        <h2 id="history-heading">Analysis history</h2>
+        <span class="muted small">{{ history|length }} stored {{ "analysis" if history|length == 1 else "analyses" }}</span>
+      </div>
+      <ol class="history-list">
+        {% for item in history %}
+        {% set viewing = proposal and item.proposal_id == proposal.proposal_id %}
+        <li{% if viewing %} class="is-viewing" aria-current="true"{% endif %}>
+          <div class="history-main">
+            {% if viewing %}<strong>Showing</strong>{% else %}<a href="{{ url_for('issues.proposal', number=issue.number, proposal_id=item.proposal_id, _anchor='analysis') }}">View analysis</a>{% endif %}
+            <span class="muted small" title="{{ item.created_at|utc }}">{{ item.created_at|reltime }}</span>
+          </div>
+          <div class="history-badges">
+            {% if item.is_current %}{{ ui.badge("Current", "info") }}{% else %}{{ ui.badge("Superseded", "neutral") }}{% endif %}
+            {% if item.is_outdated_for(issue.body_hash) %}{{ ui.badge("Outdated", "warning") }}{% endif %}
+            {{ ui.badge(item.recommendation_label, "ai") }}
+          </div>
+          <div class="history-meta muted small">
+            <code>{{ item.model }}</code> · <code>{{ item.prompt_version }}</code>{% if item.run_id %} · <a href="{{ url_for('runs.detail', run_id=item.run_id) }}">Execution #{{ item.run_id }}</a>{% endif %}
+          </div>
+        </li>
+        {% endfor %}
+      </ol>
+    </section>
+    {% endif %}
+  </div>
 </div>
 {% endif %}
 {% endblock %}

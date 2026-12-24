@@ -11,7 +11,9 @@ bp = Blueprint("settings", __name__, url_prefix="/settings")
 
 @bp.get("/")
 def index():
-    return render_template("settings.html", settings=services().settings, project=active_project())
+    svc = services()
+    return render_template("settings.html", settings=svc.settings, project=active_project(),
+                           database_location=svc.db.location)
 
 
 @bp.post("/test-github")

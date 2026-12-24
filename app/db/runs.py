@@ -1,0 +1,282 @@
+"""Execution history (runs) stored in SQLite, with explicit state transitions."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from ..domain.errors import ErrorInfo, FactoryError, error_info
+from ..domain.states import ACTIVE_STATES, STATE_LABELS, RunState, ensure_transition
+from ..logging_setup import get_logger
+from .database import Database
+from .models import ProjectRow, RunRow, utcnow
+from .projects import project_id_for
+
+log = get_logger("runs")
+
+MAX_STORED_RAW_OUTPUT = 50_000
+TRIGGER_LABELS = {"manual": "Manual", "batch": "Batch"}
+
+
+class DuplicateRunError(FactoryError):
+    default_code = "DUPLICATE_RUN"
+
+
+@dataclass(frozen=True)
+class RunFailure:
+    """A stored run error, shaped like FactoryError so templates can render it with error_panel."""
+
+    code: str
+    message: str
+    detail: str | None
+    info: ErrorInfo
+
+
+@dataclass(frozen=True)
+class RunRecord:
+    id: int
+    project_slug: str
+    project_name: str
+    repository: str
+    issue_number: int
+    issue_title: str | None
+    kind: str
+    trigger: str
+    batch_id: str | None
+    state: RunState
+    provider: str
+    model: str
+    prompt_version: str
+    queued_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    duration_ms: int | None
+    attempts: int
+    progress: str | None
+    error_code: str | None
+    error_message: str | None
+    error_detail: str | None
+    raw_output: str | None
+    proposal_id: str | None
+    warnings_count: int
+
+    @property
+    def state_label(self) -> str:
+        return STATE_LABELS[self.state]
+
+    @property
+    def trigger_label(self) -> str:
+        return TRIGGER_LABELS.get(self.trigger, self.trigger.capitalize())
+
+    @property
+    def is_active(self) -> bool:
+        return self.state in ACTIVE_STATES
+
+    @property
+    def issue_url(self) -> str:
+        return f"https://github.com/{self.repository}/issues/{self.issue_number}"
+
+    @property
+    def failure(self) -> RunFailure | None:
+        if not self.error_code:
+            return None
+        info = error_info(self.error_code)
+        return RunFailure(self.error_code, self.error_message or info.title, self.error_detail, info)
+
+
+def _record(row: RunRow, project: ProjectRow) -> RunRecord:
+    return RunRecord(
+        id=row.id,
+        project_slug=project.slug,
+        project_name=project.name,
+        repository=project.repository,
+        issue_number=row.issue_number,
+        issue_title=row.issue_title,
+        kind=row.kind,
+        trigger=row.trigger,
+        batch_id=row.batch_id,
+        state=RunState(row.state),
+        provider=row.provider,
+        model=row.model,
+        prompt_version=row.prompt_version,
+        queued_at=row.queued_at,
+        started_at=row.started_at,
+        finished_at=row.finished_at,
+        duration_ms=row.duration_ms,
+        attempts=row.attempts,
+        progress=row.progress,
+        error_code=row.error_code,
+        error_message=row.error_message,
+        error_detail=row.error_detail,
+        raw_output=row.raw_output,
+        proposal_id=row.proposal_id,
+        warnings_count=row.warnings_count,
+    )
+
+
+def _elapsed_ms(start: datetime | None, end: datetime) -> int | None:
+    return int((end - start).total_seconds() * 1000) if start else None
+
+
+class RunRepository:
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    def create(
+        self,
+        project_slug: str,
+        issue_number: int,
+        *,
+        provider: str,
+        model: str,
+        prompt_version: str,
+        trigger: str = "manual",
+        batch_id: str | None = None,
+        issue_title: str | None = None,
+        kind: str = "issue_analysis",
+    ) -> RunRecord:
+        try:
+            with self._db.session() as session:
+                project_id = project_id_for(session, project_slug)
+                row = RunRow(
+                    project_id=project_id,
+                    issue_number=issue_number,
+                    issue_title=issue_title,
+                    kind=kind,
+                    trigger=trigger,
+                    batch_id=batch_id,
+                    state=RunState.QUEUED.value,
+                    provider=provider,
+                    model=model,
+                    prompt_version=prompt_version,
+                    queued_at=utcnow(),
+                )
+                session.add(row)
+                session.flush()
+                return _record(row, session.get(ProjectRow, project_id))
+        except IntegrityError as exc:
+            raise DuplicateRunError(
+                f"Issue #{issue_number} already has an analysis in progress.", detail="active run exists"
+            ) from exc
+
+    def start(self, run_id: int) -> RunRecord:
+        now = utcnow()
+        return self._transition(run_id, RunState.RUNNING, started_at=now, progress="Starting")
+
+    def set_progress(self, run_id: int, message: str) -> None:
+        with self._db.session() as session:
+            row = session.get(RunRow, run_id)
+            if row is not None and row.state == RunState.RUNNING.value:
+                row.progress = message[:200]
+
+    def succeed(self, run_id: int, *, proposal_id: str, attempts: int, warnings_count: int,
+                issue_title: str | None = None) -> RunRecord:
+        values = {"proposal_id": proposal_id, "attempts": attempts, "warnings_count": warnings_count, "progress": None}
+        if issue_title:
+            values["issue_title"] = issue_title
+        return self._finish(run_id, RunState.SUCCEEDED, **values)
+
+    def fail(self, run_id: int, *, code: str, message: str, detail: str | None = None,
+             raw_output: str | None = None, attempts: int = 0) -> RunRecord:
+        return self._finish(
+            run_id,
+            RunState.FAILED,
+            error_code=code,
+            error_message=message,
+            error_detail=detail,
+            raw_output=(raw_output or "")[:MAX_STORED_RAW_OUTPUT] or None,
+            attempts=attempts,
+            progress=None,
+        )
+
+    def interrupt_active(self, *, code: str = "INTERRUPTED_BY_RESTART",
+                         message: str = "The Factory stopped before this run finished.") -> int:
+        now = utcnow()
+        with self._db.session() as session:
+            rows = session.scalars(select(RunRow).where(RunRow.state.in_([s.value for s in ACTIVE_STATES]))).all()
+            for row in rows:
+                ensure_transition(row.state, RunState.INTERRUPTED)
+                row.state = RunState.INTERRUPTED.value
+                row.finished_at = now
+                row.duration_ms = _elapsed_ms(row.started_at, now)
+                row.error_code = code
+                row.error_message = message
+                row.progress = None
+            return len(rows)
+
+    def get(self, run_id: int) -> RunRecord | None:
+        with self._db.session() as session:
+            result = session.execute(self._query().where(RunRow.id == run_id)).first()
+            return _record(*result) if result else None
+
+    def list(self, *, project_slug: str | None = None, states: set[RunState] | None = None,
+             limit: int = 50, offset: int = 0) -> list[RunRecord]:
+        query = self._filtered(self._query(), project_slug, states)
+        with self._db.session() as session:
+            rows = session.execute(query.order_by(RunRow.id.desc()).limit(limit).offset(offset)).all()
+            return [_record(run, project) for run, project in rows]
+
+    def count(self, *, project_slug: str | None = None, states: set[RunState] | None = None) -> int:
+        query = self._filtered(
+            select(func.count(RunRow.id)).join(ProjectRow, ProjectRow.id == RunRow.project_id), project_slug, states
+        )
+        with self._db.session() as session:
+            return session.scalar(query) or 0
+
+    def latest_for_issue(self, project_slug: str, issue_number: int) -> RunRecord | None:
+        query = self._filtered(self._query(), project_slug, None).where(RunRow.issue_number == issue_number)
+        with self._db.session() as session:
+            result = session.execute(query.order_by(RunRow.id.desc()).limit(1)).first()
+            return _record(*result) if result else None
+
+    # ------------------------------------------------------------------ internals
+
+    @staticmethod
+    def _query():
+        return select(RunRow, ProjectRow).join(ProjectRow, ProjectRow.id == RunRow.project_id)
+
+    @staticmethod
+    def _filtered(query, project_slug: str | None, states: set[RunState] | None):
+        if project_slug:
+            query = query.where(ProjectRow.slug == project_slug)
+        if states:
+            query = query.where(RunRow.state.in_([state.value for state in states]))
+        return query
+
+    def _transition(self, run_id: int, target: RunState, **values) -> RunRecord:
+        with self._db.session() as session:
+            row = self._load(session, run_id)
+            ensure_transition(row.state, target)
+            row.state = target.value
+            for name, value in values.items():
+                setattr(row, name, value)
+            session.flush()
+            return _record(row, session.get(ProjectRow, row.project_id))
+
+    def _finish(self, run_id: int, target: RunState, **values) -> RunRecord:
+        now = utcnow()
+        with self._db.session() as session:
+            row = self._load(session, run_id)
+            ensure_transition(row.state, target)
+            row.state = target.value
+            row.finished_at = now
+            row.duration_ms = _elapsed_ms(row.started_at or row.queued_at, now)
+            for name, value in values.items():
+                setattr(row, name, value)
+            session.flush()
+            record = _record(row, session.get(ProjectRow, row.project_id))
+        log.info("Run %d %s", run_id, target.value,
+                 extra={"run_id": run_id, "issue": record.issue_number, "project": record.project_slug,
+                        "error_code": record.error_code, "duration_ms": record.duration_ms})
+        return record
+
+    @staticmethod
+    def _load(session: Session, run_id: int) -> RunRow:
+        row = session.get(RunRow, run_id)
+        if row is None:
+            raise FactoryError(f"Run {run_id} does not exist.", code="INVALID_INPUT")
+        return row
