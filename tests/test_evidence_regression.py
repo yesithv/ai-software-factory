@@ -45,6 +45,7 @@ def test_evidence_prompt_changes_require_a_new_prompt_version():
 def test_every_scenario_has_a_baseline_for_the_default_model(scenario):
     assert harness.known_failures_for(scenario, DEFAULT_OLLAMA_MODEL) is not None, (
         f"Record {scenario.id} with FACTORY_RECORD_REGRESSION=1 pytest -m live tests/test_evidence_regression.py")
+    assert harness.recorded_output_for(scenario, DEFAULT_OLLAMA_MODEL), "the baseline has no recorded model output"
 
 
 def test_recorded_github_responses_contain_no_credentials_or_headers():
@@ -122,6 +123,10 @@ def test_live_model_on_evidence_scenario(scenario, live_llm):
         print(f"Recorded {scenario.id} in {path.name}; model check failures: {model or 'none'}")
         return
     known = known or {}
+    recorded = harness.recorded_output_for(scenario, provider.model)
+    if recorded is not None and json.loads(check.raw_model_output) != recorded:
+        warnings.warn(f"{scenario.id}: the live output differs from the recorded baseline in "
+                      f"{harness.recording_path(scenario.suite, provider.model).name}.", stacklevel=1)
     unexpected = {name: detail for name, detail in model.items() if name not in known}
     assert not unexpected, f"{scenario.id} ({scenario.why}) has new model check failures: {unexpected}"
     fixed = sorted(set(known) - set(model))

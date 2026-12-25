@@ -443,6 +443,14 @@ def known_failures_for(scenario: EvidenceScenario, model: str) -> dict[str, str]
     return None if entry is None else dict(entry.get("known_failures", {}))
 
 
+def recorded_output_for(scenario: EvidenceScenario, model: str) -> dict[str, Any] | None:
+    path = recording_path(scenario.suite, model)
+    if not path.exists():
+        return None
+    entry = _read_json(path)["scenarios"].get(scenario.name)
+    return None if entry is None else entry["output"]
+
+
 def save_recording(scenario: EvidenceScenario, model: str, raw_output: str, violations: dict[str, str], *,
                    directory: Path | None = None) -> Path:
     path = recording_path(scenario.suite, model)
