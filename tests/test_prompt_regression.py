@@ -86,6 +86,13 @@ def test_issue_84_constraint_survives_the_models_character_corruption():
     assert {(ref.field, ref.number) for ref in proposal.discarded_references} == {
         ("duplicate_candidates", 84), ("resolved_candidates", 84)}
     assert any("numbers that do not appear in the issue (10, 5)" in warning for warning in proposal.warnings)
+    # The model's assumption that obstacles are added on top of the existing ones reverses the constraint:
+    # the Factory moves it out of the proposal and warns about it.
+    assert proposal.assumptions == []
+    assert [(c.field, c.constraint_quote) for c in proposal.constraint_conflicts] == [
+        ("assumptions", "no agregar más cantidad de obstáculos")]
+    assert "in addition to the existing obstacles" in proposal.constraint_conflicts[0].text
+    assert any("Conflicts with issue constraints" in warning for warning in proposal.warnings)
     assert proposal.approval_status == "pending"
 
 

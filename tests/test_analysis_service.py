@@ -183,3 +183,15 @@ def test_very_long_issues_are_truncated_and_flagged():
     assert proposal.evidence.issue_truncated is True
     assert any("only the beginning was analyzed" in warning for warning in proposal.warnings)
     assert "[... issue text truncated by the Factory ...]" in llm.calls[0][1].content
+
+
+def test_assumption_that_contradicts_a_constraint_is_moved_out_of_the_proposal(fake_github):
+    llm = FakeLLMProvider([valid_analysis(assumptions=["Assumes obstacles are added on top of the existing ones."],
+                                          summary="Add more obstacles to the races.")])
+    proposal = run(fake_github, llm).proposal
+    assert proposal.assumptions == []
+    assert [(c.field, c.text) for c in proposal.constraint_conflicts] == [
+        ("assumptions", "Assumes obstacles are added on top of the existing ones.")]
+    assert proposal.suggested_acceptance_criteria == ["The number of obstacles per race does not increase."]
+    assert any("Conflicts with issue constraints" in w for w in proposal.warnings)
+    assert any("summary appears to contradict" in w for w in proposal.warnings)

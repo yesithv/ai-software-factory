@@ -5,6 +5,7 @@
 - Mentions of issue/PR numbers that are not in the evidence are flagged.
 - Instruction-like text inside the issue is flagged as a possible prompt-injection attempt.
 - Numbers the issue never mentions and verbatim copies presented as English statements are flagged.
+- AI assumptions and acceptance criteria that contradict a traced "do not add more" constraint are set aside.
 """
 
 from __future__ import annotations
@@ -16,7 +17,15 @@ from difflib import SequenceMatcher
 from typing import Iterable
 
 from ..prompts.issue_analysis import FENCE_PATTERN
-from ..schemas.analysis import CandidateReference, DiscardedReference, ModelAnalysis, ModelReference, VerifiedQuote
+from ..schemas.analysis import (
+    CandidateReference,
+    ConstraintConflict,
+    DiscardedReference,
+    ModelAnalysis,
+    ModelReference,
+    ProposalConstraint,
+    VerifiedQuote,
+)
 from ..schemas.issue import IssueSnapshot
 
 APPROXIMATE_THRESHOLD = 0.85
@@ -220,3 +229,58 @@ def untranslated_copy(statement: str, issue: IssueSnapshot) -> bool:
 def injection_markers(issue: IssueSnapshot) -> list[str]:
     text = issue_source_text(issue)
     return [match.group(0) for pattern in _INJECTION_PATTERNS if (match := pattern.search(text))]
+
+
+# Matched against the normalized (lower-case, accent-free) original quote of a traced constraint.
+_NO_INCREASE_CONSTRAINT = re.compile(
+    r"\b(?:no|sin|nunca)\b(?:\s+\w+){0,3}?\s+(?:agregar|agregues|anadir|anadas|aumentar|aumentes|incrementar|sumar)\b"
+    r"|\b(?:do not|don t|dont|not|never|without)\b(?:\s+\w+){0,3}?\s+(?:add|adding|increase|increasing|raise)\b"
+    r"|\bno (?:more|additional|extra)\b"
+)
+# Generated statements that add to, or increase, what such a constraint keeps fixed.
+_INCREASE_STATEMENT = re.compile(
+    r"\b(?:in addition to|on top of)\s+(?:the\s+)?(?:existing|current)\b"
+    r"|(?<!not )(?<!no )(?<!n't )(?<!never )(?<!without )\b(?:add|adding|added|introduce|introducing)\s+"
+    r"(?:more|additional|extra)\b"
+    r"|(?<!not )(?<!n't )(?<!never )(?<!without )\bincreas\w*\s+(?:the\s+)?(?:total\s+)?"
+    r"(?:number|amount|count|quantity)\b"
+    r"|\b(?:not|without|instead of|rather than)\s+replac\w*",
+    re.IGNORECASE,
+)
+CONFLICT_FIELDS = ("assumptions", "suggested_acceptance_criteria")
+
+
+def no_increase_constraints(constraints: Iterable[ProposalConstraint]) -> list[str]:
+    """Original text of traced constraints that forbid adding more or increasing an amount."""
+    found = []
+    for constraint in constraints:
+        if constraint.quote.status == "not_found":
+            continue
+        original = constraint.quote.original_text or constraint.quote.text
+        if _NO_INCREASE_CONSTRAINT.search(normalize(original)) and original not in found:
+            found.append(original)
+    return found
+
+
+def contradicts_no_increase(text: str) -> bool:
+    return bool(_INCREASE_STATEMENT.search(text or ""))
+
+
+def constraint_conflicts(constraints: Iterable[ProposalConstraint],
+                         fields: dict[str, list[str]]) -> tuple[dict[str, list[str]], list[ConstraintConflict]]:
+    """Split AI statements into kept ones and ones that contradict a traced no-increase constraint."""
+    quotes = no_increase_constraints(constraints)
+    if not quotes:
+        return fields, []
+    kept: dict[str, list[str]] = {}
+    conflicts: list[ConstraintConflict] = []
+    for name, texts in fields.items():
+        kept[name] = []
+        for text in texts:
+            if contradicts_no_increase(text):
+                conflicts.append(ConstraintConflict(
+                    field=name, text=text, constraint_quote=quotes[0],
+                    reason="It adds to or increases what the issue says must not be increased."))
+            else:
+                kept[name].append(text)
+    return kept, conflicts

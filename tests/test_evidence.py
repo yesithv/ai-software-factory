@@ -129,3 +129,34 @@ def test_injection_markers_are_detected_in_english_and_spanish():
     assert ev.injection_markers(english)
     assert ev.injection_markers(spanish)
     assert ev.injection_markers(clean) == []
+
+
+def _constraint(quote: str, source: str):
+    from app.schemas.analysis import ProposalConstraint
+    return ProposalConstraint(meaning="Do not add more.", quote=ev.verify_quote(quote, source))
+
+
+def test_statements_that_reverse_a_no_increase_constraint_are_set_aside():
+    constraints = [_constraint("no agregar más cantidad de obstáculos", ISSUE_84_BODY)]
+    kept, conflicts = ev.constraint_conflicts(constraints, {
+        "assumptions": ["New obstacles are added in addition to the existing obstacles, not replacing them.",
+                        "The change applies to ordinary races."],
+        "suggested_acceptance_criteria": ["Increase the number of jump obstacles per race.",
+                                          "Swap lateral obstacles without adding more obstacles.",
+                                          "The total number of obstacles does not increase."],
+    })
+    assert kept == {"assumptions": ["The change applies to ordinary races."],
+                    "suggested_acceptance_criteria": ["Swap lateral obstacles without adding more obstacles.",
+                                                      "The total number of obstacles does not increase."]}
+    assert [(c.field, c.constraint_quote) for c in conflicts] == [
+        ("assumptions", "no agregar más cantidad de obtáculos"),
+        ("suggested_acceptance_criteria", "no agregar más cantidad de obtáculos")]
+
+
+def test_conflicts_need_a_traced_no_increase_constraint():
+    fields = {"assumptions": ["Add more obstacles on top of the existing ones."]}
+    unrelated = [_constraint("Keep the tutorial unchanged.", "Keep the tutorial unchanged.")]
+    untraced = [_constraint("Do not add more obstacles.", "Replace lateral obstacles.")]
+    assert ev.constraint_conflicts(unrelated, fields) == (fields, [])
+    assert ev.constraint_conflicts(untraced, fields) == (fields, [])
+    assert ev.no_increase_constraints([_constraint("Don't add more obstacles.", "Don't add more obstacles.")])

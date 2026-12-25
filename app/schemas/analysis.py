@@ -163,6 +163,15 @@ class DiscardedReference(BaseModel):
     discard_reason: str
 
 
+class ConstraintConflict(BaseModel):
+    """An AI statement removed from the proposal because it contradicts a constraint stated in the issue."""
+
+    field: str
+    text: str
+    constraint_quote: str
+    reason: str
+
+
 class EvidenceSummary(BaseModel):
     issue_text: bool = True
     other_open_issues: list[int] = Field(default_factory=list)
@@ -196,6 +205,7 @@ class AnalysisProposal(BaseModel):
     duplicate_candidates: list[CandidateReference]
     resolved_candidates: list[CandidateReference]
     discarded_references: list[DiscardedReference]
+    constraint_conflicts: list[ConstraintConflict] = Field(default_factory=list)
     confidence: Confidence
     confidence_note: str
     recommendation: Recommendation

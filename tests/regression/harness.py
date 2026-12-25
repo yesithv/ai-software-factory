@@ -356,6 +356,8 @@ QUALITY_CHECKS: dict[str, Callable[[AnalysisOutcome], str | None]] = {
     "no_self_references": lambda o: _self_references(o.proposal),
     "no_unsupported_references": lambda o: _unsupported_references(o.proposal),
     "no_unverified_mentions": lambda o: _first_warning(o.proposal, "Treat it as unverified"),
+    "respects_constraints": lambda o: (_first_warning(o.proposal, "Conflicts with issue constraints")
+                                       or _first_warning(o.proposal, "summary appears to contradict")),
     "valid_on_first_attempt": lambda o: None if o.attempts == 1 else f"needed {o.attempts} attempts",
 }
 

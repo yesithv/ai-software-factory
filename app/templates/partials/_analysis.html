@@ -161,6 +161,17 @@
     </div>
     {{ suggestion_list(proposal.assumptions, "The model did not report assumptions.") }}
     {% if proposal.confidence_note %}<p class="small"><strong>Confidence note:</strong> {{ proposal.confidence_note }}</p>{% endif %}
+    {% if proposal.constraint_conflicts %}
+    <div class="constraint-conflicts">
+      <h4>Conflicts with issue constraints {{ ui.badge("Set aside by the Factory", "warning") }}</h4>
+      <p class="muted small">These AI statements contradict a constraint quoted from the issue, so they are not part of the proposal above.</p>
+      <ul class="suggestion-list">
+        {% for conflict in proposal.constraint_conflicts %}
+        <li><s>{{ conflict.text }}</s> <span class="muted small">({{ "Assumption" if conflict.field == "assumptions" else "Suggested acceptance criterion" }}) {{ conflict.reason }} Issue constraint: <q>{{ conflict.constraint_quote }}</q></span></li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
   </div>
 
   <div class="analysis-group group-related">

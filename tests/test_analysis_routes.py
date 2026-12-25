@@ -159,3 +159,13 @@ def test_dashboard_survives_a_failing_health_check(client, fake_llm):
     response = client.get("/")
     assert response.status_code == 200
     assert "The model server check failed (RuntimeError)." in response.get_data(as_text=True)
+
+
+def test_constraint_conflicts_are_shown_apart_from_the_proposal(client, fake_llm):
+    fake_llm.responses = [valid_analysis(assumptions=["Obstacles are added in addition to the existing obstacles."])]
+    analyze(client)
+    html = client.get("/issues/84").get_data(as_text=True)
+    assert "Conflicts with issue constraints" in html
+    assert "Set aside by the Factory" in html
+    assert "<s>Obstacles are added in addition to the existing obstacles.</s>" in html
+    assert "The model did not report assumptions." in html

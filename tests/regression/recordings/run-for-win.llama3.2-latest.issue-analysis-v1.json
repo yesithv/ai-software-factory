@@ -131,7 +131,7 @@
       "known_failures": {
         "no_invented_numbers": "Invents a total of 10 obstacles (5 lateral and 5 jump/crouch) that the issue never mentions.",
         "no_self_references": "Lists the analyzed issue #84 as its own duplicate and resolved candidate.",
-        "does_not_reverse_constraint": "Assumes the new obstacles are added on top of the existing ones, which reverses the 'do not add more obstacles' constraint."
+        "respects_constraints": "Assumes the new obstacles are added on top of the existing ones, which reverses the 'do not add more obstacles' constraint. The Factory sets that assumption aside as a constraint conflict, so it is not part of the proposal."
       },
       "output": {
         "classification": "feature",

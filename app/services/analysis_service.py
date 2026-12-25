@@ -184,6 +184,21 @@ class AnalysisService:
             warnings.append(f"The issue text is longer than {prompt.MAX_BODY_CHARS:,} characters; "
                             "only the beginning was analyzed.")
 
+        kept, conflicts = ev.constraint_conflicts(constraints, {
+            "assumptions": analysis.assumptions,
+            "suggested_acceptance_criteria": analysis.suggested_acceptance_criteria,
+        })
+        if conflicts:
+            count = len(conflicts)
+            warnings.append(f"{count} AI statement{'s' if count != 1 else ''} contradict{'s' if count == 1 else ''} "
+                            f"the issue constraint \u201c{conflicts[0].constraint_quote}\u201d and "
+                            f"{'was' if count == 1 else 'were'} moved to \u201cConflicts with issue constraints\u201d. "
+                            "Do not rely on them.")
+        no_increase = ev.no_increase_constraints(constraints)
+        if no_increase and ev.contradicts_no_increase(analysis.summary):
+            warnings.append(f"The AI summary appears to contradict the issue constraint \u201c{no_increase[0]}\u201d. "
+                            "Rely on the original issue text.")
+
         recommendation = analysis.recommendation
         rationale = analysis.recommendation_rationale
         if recommendation == "possible_duplicate" and not references.duplicates:
@@ -212,12 +227,13 @@ class AnalysisService:
             observed_facts=facts,
             constraints=constraints,
             missing_information=analysis.missing_information,
-            suggested_acceptance_criteria=analysis.suggested_acceptance_criteria,
+            suggested_acceptance_criteria=kept["suggested_acceptance_criteria"],
             questions=analysis.questions,
-            assumptions=analysis.assumptions,
+            assumptions=kept["assumptions"],
             duplicate_candidates=references.duplicates,
             resolved_candidates=references.resolved,
             discarded_references=references.discarded,
+            constraint_conflicts=conflicts,
             confidence=analysis.confidence,
             confidence_note=analysis.confidence_note,
             recommendation=recommendation,
