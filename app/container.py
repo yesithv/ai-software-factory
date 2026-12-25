@@ -76,6 +76,7 @@ def build_services(
         model=settings.ollama_model,
         timeout_s=settings.ollama_timeout_s,
         allow_remote=settings.ollama_allow_remote,
+        options={"num_ctx": settings.ollama_num_ctx},
     )
     graphql = project_reader
     if graphql is None and github_reader is None and settings.github_token:

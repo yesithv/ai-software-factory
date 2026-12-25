@@ -99,6 +99,7 @@ class Settings:
     ollama_model: str = DEFAULT_OLLAMA_MODEL
     ollama_timeout_s: float = 180.0
     ollama_allow_remote: bool = False
+    ollama_num_ctx: int = 8192
     llm_max_attempts: int = 2
 
     queue_capacity: int = 50
@@ -171,6 +172,7 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         ollama_model=_env_str(env, "OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL),
         ollama_timeout_s=_env_float(env, "OLLAMA_TIMEOUT_SECONDS", 180.0, 5.0, 1800.0),
         ollama_allow_remote=_env_bool(env, "OLLAMA_ALLOW_REMOTE", False),
+        ollama_num_ctx=_env_int(env, "OLLAMA_NUM_CTX", 8192, 2048, 131072),
         llm_max_attempts=_env_int(env, "LLM_MAX_ATTEMPTS", 2, 1, 5),
         queue_capacity=_env_int(env, "FACTORY_QUEUE_CAPACITY", 50, 1, 500),
     )

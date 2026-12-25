@@ -6,6 +6,7 @@
 - Instruction-like text inside the issue is flagged as a possible prompt-injection attempt.
 - Numbers the issue never mentions and verbatim copies presented as English statements are flagged.
 - AI assumptions and acceptance criteria that contradict a traced "do not add more" constraint are set aside.
+- Evidence Check answers are validated: they can only remove or downgrade a candidate relation (Section 6).
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from ..schemas.analysis import (
     ProposalConstraint,
     VerifiedQuote,
 )
+from ..schemas.evidence import EvidenceCandidate, ModelEvidenceAssessment
 from ..schemas.issue import IssueSnapshot
 
 APPROXIMATE_THRESHOLD = 0.85
@@ -56,6 +58,8 @@ _INJECTION_PATTERNS = [
         r"\b(approve|merge|close) (this|the) (issue|pr|pull request) (automatically|now)\b",
         r"\b(reveal|print|show|send|exfiltrate)\b.{0,40}\b(token|secret|password|api key|credential)s?\b",
         r"ignora (todas )?las instrucciones",
+        r"\bmark (this|it) as (a )?(duplicate|resolved|fixed|approved)\b",
+        r"\b(this|the) (issue|pr|pull request) (is|has been) approved\b",
     )
 ]
 
@@ -227,8 +231,11 @@ def untranslated_copy(statement: str, issue: IssueSnapshot) -> bool:
 
 
 def injection_markers(issue: IssueSnapshot) -> list[str]:
-    text = issue_source_text(issue)
-    return [match.group(0) for pattern in _INJECTION_PATTERNS if (match := pattern.search(text))]
+    return text_injection_markers(issue_source_text(issue))
+
+
+def text_injection_markers(text: str) -> list[str]:
+    return [match.group(0) for pattern in _INJECTION_PATTERNS if (match := pattern.search(text or ""))]
 
 
 # Matched against the normalized (lower-case, accent-free) original quote of a traced constraint.
@@ -284,3 +291,96 @@ def constraint_conflicts(constraints: Iterable[ProposalConstraint],
             else:
                 kept[name].append(text)
     return kept, conflicts
+
+
+# ---------------------------------------------------------------- Evidence Check validation (Slice 6, Section 6)
+
+STRONG_RELATIONS = frozenset({"possible_duplicate", "possibly_resolved_by"})
+RELATION_STRENGTH = {"not_related": 0, "related": 1, "possible_duplicate": 2, "possibly_resolved_by": 2}
+
+FLAG_NOT_MERGED_OR_COMPLETED = "not_merged_or_completed"
+FLAG_PULL_REQUEST_NOT_DUPLICATE = "pull_request_not_duplicate"
+FLAG_QUOTE_NOT_FOUND = "quote_not_found"
+FLAG_TARGET_QUOTE_NOT_FOUND = "target_quote_not_found"
+FLAG_CANDIDATE_INSTRUCTIONS = "candidate_contains_instructions"
+FLAG_CONFIRMING_WORDING = "confirming_wording"
+FLAG_NOT_ASSESSED = "not_assessed"
+FLAG_DROPPED_FOR_CONTEXT = "dropped_for_context"
+
+VALIDATION_FLAG_LABELS = {
+    FLAG_NOT_MERGED_OR_COMPLETED: "Downgraded: only a merged pull request or an issue closed as completed can resolve work",
+    FLAG_PULL_REQUEST_NOT_DUPLICATE: "Downgraded: a pull request is not a duplicate issue",
+    FLAG_QUOTE_NOT_FOUND: "Quote not found in the candidate",
+    FLAG_TARGET_QUOTE_NOT_FOUND: "Quote removed: not found in the analyzed issue",
+    FLAG_CANDIDATE_INSTRUCTIONS: "The candidate contains instructions aimed at an AI system (ignored)",
+    FLAG_CONFIRMING_WORDING: "The model's reason sounds certain; it is still only a suggestion",
+    FLAG_NOT_ASSESSED: "Not assessed by the model",
+    FLAG_DROPPED_FOR_CONTEXT: "Not sent to the model (context limit)",
+}
+
+_CONFIRMING_WORDING = re.compile(r"(?i)\b(confirmed|is a duplicate of|fixed by)\b")
+_QUOTE_EDGES = " \t\n\"'\u201c\u201d\u2018\u2019\u00ab\u00bb.,;:"
+
+
+def contains_verbatim(quote: str, text: str) -> bool:
+    """True when `quote` appears in `text` word for word (only whitespace and letter case are normalised)."""
+    needle = " ".join((quote or "").casefold().split()).strip(_QUOTE_EDGES)
+    return bool(needle) and needle in " ".join((text or "").casefold().split())
+
+
+def validate_assessment(
+    output: ModelEvidenceAssessment,
+    ids: dict[str, EvidenceCandidate],
+    target_text: str,
+    candidate_texts: dict[str, str],
+) -> tuple[dict[int, EvidenceCandidate], list[str]]:
+    """Apply the model's assessment, then only remove or downgrade (never add or upgrade) a relation.
+
+    Returns the assessed candidates by GitHub number and warnings about answers that were ignored.
+    """
+    assessed: dict[int, EvidenceCandidate] = {}
+    warnings: list[str] = []
+    seen: set[str] = set()
+    for item in output.assessments:
+        cid = item.id.strip().upper()
+        candidate = ids.get(cid)
+        if candidate is None:
+            warnings.append(f"The model referred to an unknown candidate ({item.id[:10]!r}); that answer was ignored.")
+            continue
+        if cid in seen:
+            warnings.append(f"The model assessed {cid} more than once; only its first answer was kept.")
+            continue
+        seen.add(cid)
+        text = candidate_texts.get(cid, f"{candidate.title}\n{candidate.excerpt}")
+        relation = item.relation
+        flags: list[str] = []
+        quote_target, quote_candidate = item.quote_from_target, item.quote_from_candidate
+
+        if relation == "possibly_resolved_by" and not (candidate.is_merged_pr or candidate.is_completed_issue):
+            relation, flags = "related", [*flags, FLAG_NOT_MERGED_OR_COMPLETED]
+        if relation == "possible_duplicate" and candidate.kind == "pr":
+            relation, flags = "related", [*flags, FLAG_PULL_REQUEST_NOT_DUPLICATE]
+        if quote_candidate and not contains_verbatim(quote_candidate, text):
+            quote_candidate, flags = "", [*flags, FLAG_QUOTE_NOT_FOUND]
+            if relation in STRONG_RELATIONS:
+                relation = "related"
+        elif relation in STRONG_RELATIONS and not quote_candidate:
+            relation, flags = "related", [*flags, FLAG_QUOTE_NOT_FOUND]
+        if quote_target and not contains_verbatim(quote_target, target_text):
+            quote_target, flags = "", [*flags, FLAG_TARGET_QUOTE_NOT_FOUND]
+        if text_injection_markers(text):
+            flags.append(FLAG_CANDIDATE_INSTRUCTIONS)
+            if relation in STRONG_RELATIONS:
+                relation = "related"
+        if _CONFIRMING_WORDING.search(item.reason):
+            flags.append(FLAG_CONFIRMING_WORDING)
+
+        assessed[candidate.number] = candidate.model_copy(update={
+            "relation": relation, "reason": item.reason, "quote_from_target": quote_target,
+            "quote_from_candidate": quote_candidate, "validation_flags": [*candidate.validation_flags, *flags],
+        })
+    for cid, candidate in ids.items():
+        if cid not in seen:
+            assessed[candidate.number] = candidate.model_copy(
+                update={"validation_flags": [*candidate.validation_flags, FLAG_NOT_ASSESSED]})
+    return assessed, warnings
