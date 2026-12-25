@@ -8,7 +8,7 @@
       "stable_branch": "main",
       "stack": "flutter",
       "description": "Flutter runner game. Pushes to dev deploy to the test site; main is promoted separately.",
-      "github_project_url": null,
+      "github_project_url": "https://github.com/users/yesithv/projects/2",
       "max_batch_size": 5
     }
   ]

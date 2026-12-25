@@ -21,6 +21,7 @@ from app.domain.errors import FactoryError, GitHubError
 from app.ports.llm import ChatMessage, LLMHealth, LLMResponse
 from app.schemas.evidence import GitHubItem, SearchResult, TimelineLinks
 from app.schemas.issue import GitHubStatus, IssueListResult, IssueSnapshot, RateLimitInfo
+from app.schemas.project_status import ProjectBoard, ProjectFieldInfo, ProjectInfo, ProjectItemStatus, TokenInfo
 from app.services.evidence import normalize
 
 CSRF_TEST_TOKEN = "test-csrf-token"
@@ -98,6 +99,12 @@ class FakeGitHubReader:
         self.search_error: FactoryError | None = None
         self.timeline_error: FactoryError | None = None
         self.incomplete_search = False
+        self.token = (TokenInfo(configured=True, kind="classic", scopes=["read:project"], login="octocat")
+                      if auth_mode == "token" else TokenInfo(configured=False))
+
+    def token_info(self) -> TokenInfo:
+        self.calls.append(("token_info",))
+        return self.token
 
     @property
     def auth_mode(self) -> str:
@@ -187,6 +194,45 @@ def make_item(number: int, title: str, body: str = "", *, kind: str = "issue", s
     return GitHubItem(repository=repository, number=number, kind=kind, title=title, body=body, state=state,
                       state_reason=state_reason, merged_at=closed if merged else None, closed_at=closed,
                       url=f"https://github.com/{repository}/{path}/{number}")
+
+
+class FakeProjectReader:
+    """In-memory GitHub Project reader (GraphQL stand-in). `items` maps issue number to its field values."""
+
+    def __init__(self, items: dict[int, dict[str, str]] | None = None, *, repository: str = "octo/demo",
+                 title: str = "Demo board", fields: tuple[str, ...] = ("Status", "Approval Type", "Approval Decision")):
+        self.items = dict(items or {})
+        self.repository = repository
+        self.title = title
+        self.fields = fields
+        self.error: FactoryError | None = None
+        self.calls: list[tuple] = []
+
+    def _status(self, board: ProjectBoard, number: int, values: dict[str, str]) -> ProjectItemStatus:
+        return ProjectItemStatus(project_number=board.number, project_title=self.title, project_url=board.url,
+                                 owner_login=board.owner_login, repository=self.repository, issue_number=number,
+                                 status=values.get("status"), approval_type=values.get("approval_type"),
+                                 approval_decision=values.get("approval_decision"))
+
+    def issue_project_items(self, repository: str, number: int, board: ProjectBoard) -> list[ProjectItemStatus]:
+        self.calls.append(("issue", repository, number))
+        if self.error:
+            raise self.error
+        values = self.items.get(number)
+        return [self._status(board, number, values)] if values is not None and repository == self.repository else []
+
+    def project_items(self, board: ProjectBoard) -> list[ProjectItemStatus]:
+        self.calls.append(("list", board.number))
+        if self.error:
+            raise self.error
+        return [self._status(board, number, values) for number, values in self.items.items()]
+
+    def project_fields(self, board: ProjectBoard) -> ProjectInfo:
+        self.calls.append(("fields", board.number))
+        if self.error:
+            raise self.error
+        return ProjectInfo(number=board.number, title=self.title, url=board.url,
+                           fields=[ProjectFieldInfo(name=name, data_type="SINGLE_SELECT") for name in self.fields])
 
 
 def valid_analysis(**overrides) -> dict:

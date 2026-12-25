@@ -14,8 +14,18 @@ class ErrorInfo:
 ERROR_CATALOG: dict[str, ErrorInfo] = {
     "GITHUB_AUTH_REQUIRED": ErrorInfo(
         "GitHub authentication failed",
-        "The configured GitHub token was rejected. Create a new fine-grained token with read-only access "
-        "(Issues: Read, Metadata: Read), set it in GITHUB_TOKEN and restart the Factory.",
+        "The configured GitHub token was rejected. Create a new classic personal access token with only the "
+        "read:project scope (enough for public repositories), set it in GITHUB_TOKEN and restart the Factory.",
+    ),
+    "GITHUB_TOKEN_REQUIRED": ErrorInfo(
+        "GitHub token required",
+        "Add a classic personal access token with the read:project scope to GITHUB_TOKEN in .env and restart the "
+        "Factory. Fine-grained tokens cannot read Projects owned by a user account.",
+    ),
+    "GITHUB_SCOPE_MISSING": ErrorInfo(
+        "GitHub token scope missing",
+        "The token cannot read GitHub Projects. Create a classic personal access token with the read:project "
+        "scope, set it in GITHUB_TOKEN and restart the Factory.",
     ),
     "GITHUB_FORBIDDEN": ErrorInfo(
         "GitHub denied access",

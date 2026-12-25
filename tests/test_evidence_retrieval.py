@@ -191,7 +191,34 @@ def test_issue_without_searchable_words_or_links_is_skipped():
     reader = FakeGitHubReader([make_issue(84, "???", "")])
     result = EvidenceRetriever(reader).retrieve(PROJECT, reader.issues[0])
     assert result.status == "skipped" and result.queries == []
-    assert result.messages == ["The issue has no searchable words, so keyword search was skipped."]
+    assert result.messages[0] == "The issue has no searchable words, so keyword search was skipped."
+
+
+def test_closing_references_are_pinned_first_and_combined_with_the_timeline():
+    reader = evidence_reader()
+    closing = make_item(50, "Close the pause bug", kind="pr", merged=True)
+    result = EvidenceRetriever(reader, closing_references=lambda repo, number: [closing, reader.items[30]]).retrieve(
+        PROJECT, reader.issues[0])
+    assert "closing_references" in result.sources_searched
+    assert [c.number for c in result.candidates[:3]] == [50, 30, 31]  # equal scores: newest number first
+    assert result.candidates[1].sources == ["closing_reference", "timeline", "keyword_search"]
+
+
+def test_empty_closing_references_still_keep_the_timeline_link():
+    # GitHub's closedByPullRequestsReferences can come back empty while the timeline shows the link.
+    reader = evidence_reader()
+    result = EvidenceRetriever(reader, closing_references=lambda repo, number: []).retrieve(PROJECT, reader.issues[0])
+    assert result.status == "complete"
+    assert {31, 30} <= {c.number for c in result.candidates if "timeline" in c.sources}
+
+
+def test_failed_closing_references_make_the_check_partial():
+    def fail(repo, number):
+        raise GitHubError("no read:project", code="GITHUB_SCOPE_MISSING")
+
+    reader = evidence_reader()
+    result = EvidenceRetriever(reader, closing_references=fail).retrieve(PROJECT, reader.issues[0])
+    assert result.status == "partial" and "Closing references (GraphQL) failed: no read:project" in result.messages
 
 
 # ---------------------------------------------------------------- recorded GitHub responses

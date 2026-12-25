@@ -81,3 +81,29 @@ def test_evidence_retrieval_searches_and_reads_the_timeline_read_only(settings, 
     for candidate in result.candidates:
         assert candidate.number != issues[0].number
         assert candidate.url.lower().startswith(f"https://github.com/{project.repository.lower()}/")
+
+
+def test_github_graphql_reads_closing_references_and_project_status(settings):
+    from app.adapters.github_graphql import GitHubGraphQLReader
+
+    if not settings.github_token:
+        pytest.skip("GraphQL needs GITHUB_TOKEN (a classic token with read:project).")
+    project = load_projects_file(settings.projects_file)[0]
+    reader = GitHubGraphQLReader(token=settings.github_token, api_url=settings.github_api_url,
+                                 timeout_s=settings.github_timeout_s, verify=build_ssl_context(settings.ca_bundle))
+    try:
+        rest = GitHubRestReader(token=settings.github_token, api_url=settings.github_api_url,
+                                verify=build_ssl_context(settings.ca_bundle))
+        issues = rest.list_open_issues(project.repository).issues
+        rest.close()
+        if issues:
+            for item in reader.closing_references(project.repository, issues[0].number):
+                assert item.kind == "pr" and item.url.startswith(f"https://github.com/{project.repository}/")
+        if project.board is None:
+            pytest.skip("The first project has no GitHub Project URL configured.")
+        info = reader.project_fields(project.board)
+        assert {field.name for field in info.fields} >= set(project.board.field_names), info.fields
+        for item in reader.project_items(project.board):
+            assert item.project_number == project.board.number
+    finally:
+        reader.close()

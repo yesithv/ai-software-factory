@@ -459,3 +459,20 @@ def test_evidence_methods_only_send_get_requests():
     reader.pulls_for_commit(REPO, "abc1234")
     reader.get_item(REPO, 1)
     assert {request.method for request in recorder.requests} == {"GET"}
+
+
+def test_token_info_reports_type_and_scopes_without_the_token():
+    token = "ghp_" + "f" * 36
+
+    def handler(request):
+        assert request.method == "GET" and request.url.path == "/user"
+        return httpx.Response(200, json={"login": "octocat"}, headers={"x-oauth-scopes": "read:project, repo"})
+
+    reader, _ = make_reader(handler, token=token)
+    info = reader.token_info()
+    assert (info.configured, info.kind, info.scopes, info.login) == (True, "classic", ["read:project", "repo"], "octocat")
+    assert token not in info.model_dump_json()
+    anonymous, recorder = make_reader(handler)
+    assert anonymous.token_info().configured is False and recorder.requests == []
+    no_header, _ = make_reader(lambda request: httpx.Response(200, json={"login": "app"}), token="github_pat_" + "g" * 30)
+    assert no_header.token_info().scopes is None

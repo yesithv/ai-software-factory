@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from flask import current_app
 
+from .adapters.github_graphql import GitHubGraphQLReader
 from .adapters.github_rest import GitHubRestReader
 from .adapters.ollama import OllamaProvider
 from .adapters.tls import build_ssl_context
@@ -22,6 +23,7 @@ from .services.execution_service import ExecutionService
 from .services.health_service import HealthService
 from .services.issue_service import IssueService
 from .services.project_service import load_projects_file
+from .services.project_status_service import ProjectReader, ProjectStatusService
 from .services.scheduler import AnalysisScheduler
 from .services.worker import AnalysisWorker
 
@@ -43,10 +45,14 @@ class Services:
     execution: ExecutionService
     worker: AnalysisWorker
     scheduler: AnalysisScheduler
+    project_status: ProjectStatusService
+    graphql: ProjectReader | None = None
 
     def close(self) -> None:
         self.worker.stop()
         self.db.dispose()
+        if isinstance(self.graphql, GitHubGraphQLReader):
+            self.graphql.close()
 
 
 def build_services(
@@ -54,6 +60,7 @@ def build_services(
     *,
     github_reader: GitHubReader | None = None,
     llm_provider: LLMProvider | None = None,
+    project_reader: ProjectReader | None = None,
 ) -> Services:
     github = github_reader or GitHubRestReader(
         token=settings.github_token,
@@ -70,6 +77,10 @@ def build_services(
         timeout_s=settings.ollama_timeout_s,
         allow_remote=settings.ollama_allow_remote,
     )
+    graphql = project_reader
+    if graphql is None and github_reader is None and settings.github_token:
+        graphql = GitHubGraphQLReader(token=settings.github_token, api_url=settings.github_api_url,
+                                      timeout_s=settings.github_timeout_s, verify=build_ssl_context(settings.ca_bundle))
     db = Database(settings.resolved_database_url)
     db.init_schema()
     projects = SqlProjectRepository(db)
@@ -99,6 +110,8 @@ def build_services(
         execution=execution,
         worker=worker,
         scheduler=AnalysisScheduler(execution, worker),
+        project_status=ProjectStatusService(github, graphql),
+        graphql=graphql,
     )
 
 

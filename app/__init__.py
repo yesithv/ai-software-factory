@@ -12,6 +12,7 @@ from .logging_setup import configure_logging, get_logger, register_secret
 from .ports.github import GitHubReader
 from .ports.llm import LLMProvider
 from .security import init_security, load_or_create_secret_key
+from .services.project_status_service import ProjectReader
 from .templating import register_template_helpers
 
 __version__ = "0.1.0"
@@ -32,6 +33,7 @@ def create_app(
     *,
     github_reader: GitHubReader | None = None,
     llm_provider: LLMProvider | None = None,
+    project_reader: ProjectReader | None = None,
 ) -> Flask:
     if settings is None:
         load_dotenv(PROJECT_ROOT / ".env", override=False)
@@ -51,7 +53,8 @@ def create_app(
         TESTING=settings.testing,
     )
 
-    app.extensions["factory"] = build_services(settings, github_reader=github_reader, llm_provider=llm_provider)
+    app.extensions["factory"] = build_services(settings, github_reader=github_reader, llm_provider=llm_provider,
+                                               project_reader=project_reader)
 
     init_security(app)
     register_template_helpers(app)

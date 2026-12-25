@@ -17,6 +17,7 @@ from ..logging_setup import get_logger
 from ..schemas.evidence import GitHubItem, SearchResult, TimelineLinks
 from ..schemas.issue import GitHubStatus, IssueListResult, IssueSnapshot, RateLimitInfo, RepositoryInfo
 from ..schemas.project import validate_repository
+from ..schemas.project_status import TokenInfo, token_kind
 from .tls import build_ssl_context, is_certificate_error
 
 log = get_logger("github")
@@ -186,6 +187,7 @@ class GitHubRestReader:
         if token:
             headers["Authorization"] = f"Bearer {token}"
         self._has_token = bool(token)
+        self._token_kind = token_kind(token)
         self._cache_ttl_s = cache_ttl_s
         self._evidence_cache_ttl_s = evidence_cache_ttl_s
         self._max_pages = max_pages
@@ -329,6 +331,16 @@ class GitHubRestReader:
         )
 
     # ------------------------------------------------------------------ evidence (read-only)
+
+    def token_info(self) -> TokenInfo:
+        """Token type and the scopes GitHub reports for it (X-OAuth-Scopes); never the token value."""
+        if not self._has_token:
+            return TokenInfo(configured=False, kind="none")
+        response = self._get("/user")
+        header = response.headers.get("x-oauth-scopes")
+        scopes = None if header is None else [scope.strip() for scope in header.split(",") if scope.strip()]
+        login = self._json(response, dict).get("login")
+        return TokenInfo(configured=True, kind=self._token_kind, scopes=scopes, login=login)
 
     def search_issues(self, repository: str, query: str, *, per_page: int = 30) -> SearchResult:
         """Run one `GET /search/issues` query (paced, cached per repository and query)."""

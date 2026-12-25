@@ -33,6 +33,7 @@ from ..logging_setup import get_logger
 from ..ports.github import EvidenceReader
 from ..schemas.evidence import (
     BODY_MENTIONS,
+    CLOSING_REFERENCES,
     OPEN_ISSUE_LIST,
     SEARCH_ISSUES,
     SEARCH_MERGED_PRS,
@@ -63,7 +64,7 @@ SOURCE_LABELS = {
     OPEN_ISSUE_LIST: "Open issue list",
     TIMELINE: "Issue timeline",
     BODY_MENTIONS: "References in the issue text",
-    "closing_references": "Closing references (GraphQL)",
+    CLOSING_REFERENCES: "Closing references (GraphQL)",
 }
 
 _STOPWORDS_EN = """
@@ -291,9 +292,11 @@ class _Collector:
 
 class EvidenceRetriever:
     def __init__(self, github: EvidenceReader, *, limits: EvidenceLimits | None = None,
+                 closing_references: Callable[[str, int], list[GitHubItem]] | None = None,
                  clock: Callable[[], float] = time.monotonic) -> None:
         self._github = github
         self._limits = limits or EvidenceLimits()
+        self._closing_references = closing_references
         self._clock = clock
 
     @property
@@ -352,6 +355,18 @@ class EvidenceRetriever:
                     collector.add(_snapshot_item(other), "open_issue_list", require_score=True)
             except FactoryError as exc:
                 failed(OPEN_ISSUE_LIST, exc)
+
+        if self._closing_references is not None:
+            sources.append(CLOSING_REFERENCES)
+            attempted += 1
+            try:
+                for item in self._closing_references(repository, issue.number):
+                    collector.add(item, "closing_reference")
+            except FactoryError as exc:
+                failed(CLOSING_REFERENCES, exc)
+        else:
+            messages.append("Closing references need a GitHub token (GraphQL), so only the issue timeline was used "
+                            "for GitHub links.")
 
         sources.append(TIMELINE)
         attempted += 1
