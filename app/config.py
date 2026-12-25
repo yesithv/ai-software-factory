@@ -87,6 +87,13 @@ class Settings:
     github_timeout_s: float = 15.0
     issue_cache_ttl_s: int = 60
     ca_bundle: Path | None = None
+    github_search_max_per_minute: int | None = None
+
+    evidence_search_terms: int = 6
+    evidence_max_retrieved: int = 30
+    evidence_max_candidates: int = 8
+    evidence_excerpt_chars: int = 600
+    evidence_cache_ttl_s: int = 600
 
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = DEFAULT_OLLAMA_MODEL
@@ -129,6 +136,8 @@ class Settings:
             raise ConfigError("GITHUB_API_URL must use https.")
         if self.ca_bundle is not None and not self.ca_bundle.is_file():
             raise ConfigError(f"FACTORY_CA_BUNDLE points to a file that does not exist: {self.ca_bundle}.")
+        if self.evidence_max_candidates > self.evidence_max_retrieved:
+            raise ConfigError("EVIDENCE_MAX_CANDIDATES cannot be larger than EVIDENCE_MAX_RETRIEVED.")
         return self
 
 
@@ -148,6 +157,16 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         github_timeout_s=_env_float(env, "GITHUB_TIMEOUT_SECONDS", 15.0, 1.0, 120.0),
         issue_cache_ttl_s=_env_int(env, "ISSUE_CACHE_TTL_SECONDS", 60, 0, 3600),
         ca_bundle=Path(ca_bundle) if (ca_bundle := _env_str(env, "FACTORY_CA_BUNDLE")) else None,
+        github_search_max_per_minute=(
+            _env_int(env, "GITHUB_SEARCH_MAX_PER_MINUTE", 0, 1, 30) if _env_str(env, "GITHUB_SEARCH_MAX_PER_MINUTE")
+            else None
+        ),
+        # GitHub accepts at most five OR operators per search, hence at most six terms.
+        evidence_search_terms=_env_int(env, "EVIDENCE_SEARCH_TERMS", 6, 1, 6),
+        evidence_max_retrieved=_env_int(env, "EVIDENCE_MAX_RETRIEVED", 30, 1, 100),
+        evidence_max_candidates=_env_int(env, "EVIDENCE_MAX_CANDIDATES", 8, 1, 20),
+        evidence_excerpt_chars=_env_int(env, "EVIDENCE_EXCERPT_CHARS", 600, 100, 4000),
+        evidence_cache_ttl_s=_env_int(env, "EVIDENCE_CACHE_TTL_SECONDS", 600, 0, 86400),
         ollama_base_url=(_env_str(env, "OLLAMA_BASE_URL", "http://127.0.0.1:11434") or "").rstrip("/"),
         ollama_model=_env_str(env, "OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL),
         ollama_timeout_s=_env_float(env, "OLLAMA_TIMEOUT_SECONDS", 180.0, 5.0, 1800.0),

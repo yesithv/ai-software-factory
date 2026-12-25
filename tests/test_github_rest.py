@@ -280,3 +280,182 @@ def test_check_status_with_token_identifies_user_and_reports_failures():
     assert status.ok is False
     assert status.authenticated_as == "yesithv"
     assert status.error_code == "GITHUB_NOT_FOUND"
+
+
+# ---------------------------------------------------------------- evidence (Slice 6)
+
+
+def search_item(number, *, title="Pause crash", pull_request=None, state="closed", state_reason=None):
+    data = raw_issue(number, title=title)
+    data.update({"state": state, "state_reason": state_reason, "closed_at": "2026-12-01T10:00:00Z"})
+    if pull_request is not None:
+        data["pull_request"] = pull_request
+    return data
+
+
+def test_search_sends_the_query_and_parses_issues_and_merged_pull_requests():
+    query = f"repo:{REPO} is:issue (pause OR crash)"
+
+    def handler(request):
+        assert request.method == "GET" and request.url.path == "/search/issues"
+        assert request.url.params["q"] == query and request.url.params["per_page"] == "30"
+        return httpx.Response(200, json={"total_count": 2, "incomplete_results": False, "items": [
+            search_item(10, state_reason="completed"),
+            search_item(20, pull_request={"merged_at": "2026-12-02T10:00:00Z"}),
+        ]})
+
+    reader, _ = make_reader(handler, sleep=lambda s: None)
+    result = reader.search_issues(REPO, query)
+    issue, pull = result.items
+    assert (issue.kind, issue.state_reason, issue.merged_at) == ("issue", "completed", None)
+    assert pull.kind == "pr" and pull.merged_at is not None
+    assert result.total_count == 2 and result.incomplete_results is False and result.from_cache is False
+
+
+def test_search_must_stay_within_the_project_repository():
+    reader, recorder = make_reader(lambda request: httpx.Response(200, json={"items": []}))
+    with pytest.raises(GitHubError) as info:
+        reader.search_issues(REPO, "is:issue (pause OR crash)")
+    assert info.value.code == "INVALID_INPUT" and recorder.requests == []
+
+
+def test_search_results_are_cached_per_query_until_the_ttl_expires():
+    clock = [1000.0]
+    reader, recorder = make_reader(lambda request: httpx.Response(200, json={"total_count": 0, "items": []}),
+                                   clock=lambda: clock[0], evidence_cache_ttl_s=600, sleep=lambda s: None)
+    query = f"repo:{REPO} is:issue (pause)"
+    reader.search_issues(REPO, query)
+    assert reader.search_issues(REPO, query).from_cache is True
+    reader.search_issues(REPO, f"repo:{REPO} is:pr is:merged (pause)")
+    assert len(recorder.requests) == 2
+    clock[0] += 601
+    reader.search_issues(REPO, query)
+    assert len(recorder.requests) == 3
+
+
+def test_incomplete_search_results_are_reported():
+    reader, _ = make_reader(lambda request: httpx.Response(200, json={"total_count": 9, "incomplete_results": True,
+                                                                      "items": []}), sleep=lambda s: None)
+    assert reader.search_issues(REPO, f"repo:{REPO} is:issue (pause)").incomplete_results is True
+
+
+def test_search_pacing_defaults_depend_on_the_token_and_can_be_overridden():
+    handler = lambda request: httpx.Response(200, json={"items": []})  # noqa: E731
+    assert make_reader(handler)[0].search_per_minute == 8
+    assert make_reader(handler, token="ghp_" + "d" * 36)[0].search_per_minute == 25
+    assert make_reader(handler, search_max_per_minute=3)[0].search_per_minute == 3
+
+
+def test_search_pacer_waits_when_the_one_minute_window_is_full():
+    clock = [0.0]
+    waits: list[float] = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        clock[0] += seconds
+
+    reader, recorder = make_reader(lambda request: httpx.Response(200, json={"items": []}), clock=lambda: clock[0],
+                                   search_max_per_minute=2, evidence_cache_ttl_s=0, sleep=sleep)
+    for index in range(3):
+        clock[0] += 5
+        reader.search_issues(REPO, f"repo:{REPO} is:issue (term{index})")
+    assert waits == [50.0]  # first request at t=5, third requested at t=15: wait until t=65
+    assert len(recorder.requests) == 3
+
+
+@pytest.mark.parametrize("status, headers, expected_wait", [
+    (429, {"retry-after": "3"}, 3.0),
+    (403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1010"}, 11.0),
+    (403, {"retry-after": "2"}, 2.0),  # secondary rate limit
+])
+def test_rate_limited_evidence_requests_wait_once_and_retry(status, headers, expected_wait):
+    responses = [httpx.Response(status, json={"message": "API rate limit exceeded"}, headers=headers),
+                 httpx.Response(200, json={"total_count": 0, "items": []})]
+    waits: list[float] = []
+    reader, recorder = make_reader(lambda request: responses.pop(0), sleep=waits.append, wall_clock=lambda: 1000.0)
+    reader.search_issues(REPO, f"repo:{REPO} is:issue (pause)")
+    assert len(recorder.requests) == 2 and waits[-1] == expected_wait
+
+
+def test_rate_limit_that_persists_or_needs_a_long_wait_is_reported():
+    limited = lambda request: httpx.Response(429, json={"message": "slow down"}, headers={"retry-after": "1"})  # noqa: E731
+    reader, recorder = make_reader(limited, sleep=lambda s: None)
+    with pytest.raises(GitHubError) as info:
+        reader.search_issues(REPO, f"repo:{REPO} is:issue (pause)")
+    assert info.value.code == "GITHUB_RATE_LIMITED" and len(recorder.requests) == 2
+
+    hourly = lambda request: httpx.Response(429, json={"message": "slow down"}, headers={"retry-after": "3600"})  # noqa: E731
+    reader, recorder = make_reader(hourly, sleep=lambda s: pytest.fail("must not wait an hour"))
+    with pytest.raises(GitHubError):
+        reader.issue_timeline(REPO, 1)
+    assert len(recorder.requests) == 1
+
+
+def test_timeline_keeps_same_repository_cross_references_and_closing_commits():
+    events = [
+        {"event": "labeled"},
+        {"event": "cross-referenced", "source": {"issue": {**search_item(30, pull_request={"merged_at": None}),
+                                                           "repository_url": f"https://api.github.com/repos/{REPO}"}}},
+        {"event": "cross-referenced", "source": {"issue": {**search_item(31),
+                                                           "repository_url": "https://api.github.com/repos/other/repo"}}},
+        {"event": "closed", "commit_id": "a" * 40, "commit_url": f"https://api.github.com/repos/{REPO}/commits/{'a' * 40}"},
+        {"event": "closed", "commit_id": "b" * 40, "commit_url": f"https://api.github.com/repos/other/repo/commits/{'b' * 40}"},
+        {"event": "closed", "commit_id": None},
+    ]
+
+    def handler(request):
+        assert request.url.path == f"/repos/{REPO}/issues/7/timeline"
+        page = int(request.url.params["page"])
+        link = {"link": '<https://x?page=2>; rel="next"'} if page == 1 else {}
+        return httpx.Response(200, json=events[:3] if page == 1 else events[3:], headers=link)
+
+    reader, recorder = make_reader(handler)
+    links = reader.issue_timeline(REPO, 7)
+    assert [item.number for item in links.cross_references] == [30]
+    assert links.cross_references[0].kind == "pr"
+    assert links.closing_commits == ["a" * 40]
+    assert len(recorder.requests) == 2
+
+
+def test_pulls_for_commit_returns_pull_requests_of_the_same_repository():
+    def handler(request):
+        assert request.url.path == f"/repos/{REPO}/commits/abc1234/pulls"
+        return httpx.Response(200, json=[
+            {"number": 79, "title": "Fix", "state": "closed", "merged_at": "2026-12-21T15:28:30Z",
+             "html_url": f"https://github.com/{REPO}/pull/79", "base": {"repo": {"full_name": REPO}}},
+            {"number": 5, "title": "Fork", "state": "open", "base": {"repo": {"full_name": "other/repo"}}},
+        ])
+
+    reader, _ = make_reader(handler)
+    pulls = reader.pulls_for_commit(REPO, "abc1234")
+    assert [(p.number, p.kind, p.merged_at is not None) for p in pulls] == [(79, "pr", True)]
+
+
+@pytest.mark.parametrize("sha", ["", "xyz", "abc12", "a" * 41, "abc1234/../x"])
+def test_pulls_for_commit_rejects_invalid_shas_before_any_request(sha):
+    reader, recorder = make_reader(lambda request: httpx.Response(200, json=[]))
+    with pytest.raises(GitHubError) as info:
+        reader.pulls_for_commit(REPO, sha)
+    assert info.value.code == "INVALID_INPUT" and recorder.requests == []
+
+
+def test_get_item_reads_issues_and_pull_requests():
+    reader, _ = make_reader(lambda request: httpx.Response(200, json=search_item(12, pull_request={"merged_at": None})))
+    item = reader.get_item(REPO, 12)
+    assert (item.number, item.kind, item.merged_at) == (12, "pr", None)
+
+
+def test_evidence_methods_only_send_get_requests():
+    def handler(request):
+        if request.url.path.endswith("/timeline") or "/commits/" in request.url.path:
+            return httpx.Response(200, json=[])
+        if request.url.path == "/search/issues":
+            return httpx.Response(200, json={"items": []})
+        return httpx.Response(200, json=search_item(1))
+
+    reader, recorder = make_reader(handler, sleep=lambda s: None)
+    reader.search_issues(REPO, f"repo:{REPO} is:issue (pause)")
+    reader.issue_timeline(REPO, 1)
+    reader.pulls_for_commit(REPO, "abc1234")
+    reader.get_item(REPO, 1)
+    assert {request.method for request in recorder.requests} == {"GET"}

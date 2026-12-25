@@ -7,6 +7,7 @@ never reach (let alone write to) GitHub or Ollama.
 from __future__ import annotations
 
 import json
+import re
 import socket
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -18,7 +19,9 @@ from app import create_app
 from app.config import Settings
 from app.domain.errors import FactoryError, GitHubError
 from app.ports.llm import ChatMessage, LLMHealth, LLMResponse
+from app.schemas.evidence import GitHubItem, SearchResult, TimelineLinks
 from app.schemas.issue import GitHubStatus, IssueListResult, IssueSnapshot, RateLimitInfo
+from app.services.evidence import normalize
 
 CSRF_TEST_TOKEN = "test-csrf-token"
 
@@ -79,7 +82,7 @@ def make_issue(
 
 
 class FakeGitHubReader:
-    """In-memory GitHubReader used by route and service tests."""
+    """In-memory GitHubReader (and EvidenceReader) used by route and service tests. It only reads."""
 
     provider_name = "fake-github"
 
@@ -88,6 +91,13 @@ class FakeGitHubReader:
         self.error: FactoryError | None = None
         self._auth_mode = auth_mode
         self.calls: list[tuple] = []
+        # Evidence sources: extra Issues/PRs (closed issues, pull requests), timelines and commit-to-PR links.
+        self.items: dict[int, GitHubItem] = {}
+        self.timelines: dict[int, TimelineLinks] = {}
+        self.commit_pulls: dict[str, list[GitHubItem]] = {}
+        self.search_error: FactoryError | None = None
+        self.timeline_error: FactoryError | None = None
+        self.incomplete_search = False
 
     @property
     def auth_mode(self) -> str:
@@ -124,6 +134,59 @@ class FakeGitHubReader:
             rate_limit=RateLimitInfo(limit=60, remaining=55),
             message=f"Connected to GitHub (fake). Repository {repository} is reachable.",
         )
+
+    # ------------------------------------------------------------------ evidence sources
+
+    def _all_items(self, repository: str) -> dict[int, GitHubItem]:
+        found = {issue.number: issue_item(issue) for issue in self.issues if issue.repository == repository}
+        found.update({number: item for number, item in self.items.items() if item.repository == repository})
+        return found
+
+    def search_issues(self, repository: str, query: str, *, per_page: int = 30) -> SearchResult:
+        self.calls.append(("search", repository, query))
+        if self.search_error:
+            raise self.search_error
+        group = re.search(r"\(([^)]*)\)", query)
+        terms = [normalize(term) for term in (group.group(1).split(" OR ") if group else [])]
+        kind = "pr" if "is:pr" in query else "issue"
+        matched = [
+            item for item in sorted(self._all_items(repository).values(), key=lambda i: -i.number)
+            if item.kind == kind and (kind == "issue" or item.merged_at)
+            and any(term in normalize(f"{item.title} {item.body}") for term in terms)
+        ]
+        return SearchResult(query=query, items=matched[:per_page], total_count=len(matched),
+                            incomplete_results=self.incomplete_search)
+
+    def issue_timeline(self, repository: str, number: int) -> TimelineLinks:
+        self.calls.append(("timeline", repository, number))
+        if self.timeline_error:
+            raise self.timeline_error
+        return self.timelines.get(number, TimelineLinks())
+
+    def pulls_for_commit(self, repository: str, sha: str) -> list[GitHubItem]:
+        self.calls.append(("commit_pulls", repository, sha))
+        return list(self.commit_pulls.get(sha, []))
+
+    def get_item(self, repository: str, number: int) -> GitHubItem:
+        self.calls.append(("item", repository, number))
+        item = self._all_items(repository).get(number)
+        if item is None:
+            raise GitHubError(f"GitHub could not find issue #{number} in {repository}.", code="GITHUB_NOT_FOUND")
+        return item
+
+
+def issue_item(issue: IssueSnapshot) -> GitHubItem:
+    return GitHubItem(repository=issue.repository, number=issue.number, kind="issue", title=issue.title,
+                      body=issue.body, state=issue.state, url=issue.url, labels=list(issue.labels))
+
+
+def make_item(number: int, title: str, body: str = "", *, kind: str = "issue", state: str = "closed",
+              state_reason: str | None = None, merged: bool = False, repository: str = "octo/demo") -> GitHubItem:
+    closed = datetime(2026, 12, 1, tzinfo=timezone.utc) if state == "closed" else None
+    path = "pull" if kind == "pr" else "issues"
+    return GitHubItem(repository=repository, number=number, kind=kind, title=title, body=body, state=state,
+                      state_reason=state_reason, merged_at=closed if merged else None, closed_at=closed,
+                      url=f"https://github.com/{repository}/{path}/{number}")
 
 
 def valid_analysis(**overrides) -> dict:

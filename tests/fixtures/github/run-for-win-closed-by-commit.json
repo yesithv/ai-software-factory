@@ -1,0 +1,146 @@
+{
+  "source": "GET https://api.github.com/repos/yesithv/lego-custom-character/... (read-only, captured for offline tests; headers not stored)",
+  "repository": "yesithv/lego-custom-character",
+  "issues": {
+    "77": {
+      "number": 77,
+      "title": "Separación de environment",
+      "body": "Hay que crear un ambiente dev para ir probando los fixes y cuando varios fixes ya están ok, se podrán mezclar a main",
+      "state": "closed",
+      "state_reason": "completed",
+      "html_url": "https://github.com/yesithv/lego-custom-character/issues/77",
+      "repository_url": "https://api.github.com/repos/yesithv/lego-custom-character",
+      "closed_at": "2026-12-21T19:53:35Z",
+      "created_at": "2026-12-21T15:20:26Z",
+      "updated_at": "2026-12-21T19:53:35Z",
+      "labels": [
+        {
+          "name": "enhancement"
+        }
+      ]
+    },
+    "78": {
+      "number": 78,
+      "title": "Comodines distintos",
+      "body": "Los comodines de iman rayo y escudo en la pista no se ven igual que en el tacómetro",
+      "state": "closed",
+      "state_reason": "completed",
+      "html_url": "https://github.com/yesithv/lego-custom-character/issues/78",
+      "repository_url": "https://api.github.com/repos/yesithv/lego-custom-character",
+      "closed_at": "2026-12-21T19:53:34Z",
+      "created_at": "2026-12-21T15:26:42Z",
+      "updated_at": "2026-12-21T19:53:34Z",
+      "labels": [
+        {
+          "name": "invalid"
+        }
+      ]
+    }
+  },
+  "timelines": {
+    "77": [
+      {
+        "event": "assigned",
+        "commit_id": null,
+        "commit_url": null,
+        "created_at": "2026-12-21T15:20:26Z"
+      },
+      {
+        "event": "issue_type_added",
+        "commit_id": null,
+        "commit_url": null,
+        "created_at": "2026-12-21T15:20:28Z"
+      },
+      {
+        "event": "labeled",
+        "commit_id": null,
+        "commit_url": null,
+        "created_at": "2026-12-21T15:20:28Z"
+      },
+      {
+        "event": "referenced",
+        "commit_id": "05ab1855ed915fa9a162b99627ee261b1ec0d0a5",
+        "commit_url": "https://api.github.com/repos/yesithv/lego-custom-character/commits/05ab1855ed915fa9a162b99627ee261b1ec0d0a5",
+        "created_at": "2026-12-21T15:34:11Z"
+      },
+      {
+        "event": "closed",
+        "commit_id": "05ab1855ed915fa9a162b99627ee261b1ec0d0a5",
+        "commit_url": "https://api.github.com/repos/yesithv/lego-custom-character/commits/05ab1855ed915fa9a162b99627ee261b1ec0d0a5",
+        "created_at": "2026-12-21T19:53:36Z"
+      }
+    ],
+    "78": [
+      {
+        "event": "assigned",
+        "commit_id": null,
+        "commit_url": null,
+        "created_at": "2026-12-21T15:26:45Z"
+      },
+      {
+        "event": "labeled",
+        "commit_id": null,
+        "commit_url": null,
+        "created_at": "2026-12-21T15:26:52Z"
+      },
+      {
+        "event": "issue_type_added",
+        "commit_id": null,
+        "commit_url": null,
+        "created_at": "2026-12-21T15:26:56Z"
+      },
+      {
+        "event": "referenced",
+        "commit_id": "ced6dffe76a45040ff84f821a231676c1c7e1936",
+        "commit_url": "https://api.github.com/repos/yesithv/lego-custom-character/commits/ced6dffe76a45040ff84f821a231676c1c7e1936",
+        "created_at": "2026-12-21T15:28:31Z"
+      },
+      {
+        "event": "closed",
+        "commit_id": "ced6dffe76a45040ff84f821a231676c1c7e1936",
+        "commit_url": "https://api.github.com/repos/yesithv/lego-custom-character/commits/ced6dffe76a45040ff84f821a231676c1c7e1936",
+        "created_at": "2026-12-21T19:53:35Z"
+      }
+    ]
+  },
+  "commit_pulls": {
+    "05ab1855ed915fa9a162b99627ee261b1ec0d0a5": [
+      {
+        "number": 80,
+        "title": "ci: desplegar dev en /dev/ y main en la raiz; PR a main solo desde dev Fixes #77",
+        "body": "- Push a dev -> sitio de pruebas en /lego-custom-character/dev/ (destination_dir, no toca la raiz).\n\n- Push a main -> sitio principal en la raiz; rescata dev/ de gh-pages antes del force_orphan.\n\n- Check 'PR a main solo desde dev' para PRs hacia main.\n\n- Concurrencia solo en el job de deploy; se quitan ramas claude/* obsoletas de los triggers.",
+        "state": "closed",
+        "merged_at": "2026-12-21T15:34:09Z",
+        "closed_at": "2026-12-21T15:34:10Z",
+        "html_url": "https://github.com/yesithv/lego-custom-character/pull/80",
+        "created_at": "2026-12-21T15:32:17Z",
+        "labels": [],
+        "base": {
+          "ref": "dev",
+          "repo": {
+            "full_name": "yesithv/lego-custom-character"
+          }
+        }
+      }
+    ],
+    "ced6dffe76a45040ff84f821a231676c1c7e1936": [
+      {
+        "number": 79,
+        "title": "fix(runner): los comodines de la pista se ven igual que en el tacometro Fixes #78",
+        "body": "En pruebas en el movil el nino no sabia si debia tomar el escudo, el iman y el rayo: en la pista no se parecian a los del tacometro (dock del HUD). Eran circulos con brillo, el escudo usaba otro azul (#00AAFF vs #2E9BFF) y un 🛡 sin selector U+FE0F (en muchos moviles sale como simbolo plano), y de lejos ni se dibujaba el emoji. Colores y emojis estaban copiados a mano en varios archivos.\n\n- Una sola fuente de verdad (powerup_badge.dart): PowerupIdentity (color + emoji) y PowerupBadgePainter, el unico codigo que pinta un comodin. Lo usan la pista (PowerupComponent) y el casillero del tacometro (PowerupSlot), asi que son identicos por construccion. Al llegar al corredor el comodin mide lo mismo que el casillero (42 px) y el emoji se ve desde el horizonte.\n- El emoji se maqueta una vez por tipo (antes, cada frame) y se rehace si cambian las fuentes del sistema (en web la de emojis llega tarde).\n- Aviso localizado al recoger cualquier comodin (nueva clave powerup_shield en los 6 idiomas) con su emoji y color.\n- El casillero rebota al recoger su comodin, aunque ya estuviera activo: pickupsOf(type) y HudData.powerupPickups fuerzan la reconstruccion del HUD. No rebota al reiniciar ni al continuar.\n\nTests: powerup_visual_test.dart (13 nuevos, incluida la paridad pixel a pixel pista vs tacometro) y hud_data_test.dart (1 nuevo).",
+        "state": "closed",
+        "merged_at": "2026-12-21T15:28:30Z",
+        "closed_at": "2026-12-21T15:28:30Z",
+        "html_url": "https://github.com/yesithv/lego-custom-character/pull/79",
+        "created_at": "2026-12-21T15:27:18Z",
+        "labels": [],
+        "base": {
+          "ref": "dev",
+          "repo": {
+            "full_name": "yesithv/lego-custom-character"
+          }
+        }
+      }
+    ]
+  }
+}

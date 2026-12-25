@@ -10,7 +10,8 @@ from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-CONTEXT_FIELDS = ("run_id", "project", "issue", "provider", "model", "duration_ms", "error_class", "error_code")
+CONTEXT_FIELDS = ("run_id", "project", "issue", "provider", "model", "stage", "candidates", "duration_ms",
+                  "error_class", "error_code")
 
 _TOKEN_PATTERNS = [
     re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),

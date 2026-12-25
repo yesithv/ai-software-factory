@@ -1,7 +1,8 @@
 """Opt-in checks against the real GitHub REST API and the local Ollama (``pytest -m live``).
 
 They use the application's .env configuration and only read: the first registered project's open issues are
-listed and one is fetched again, and Ollama answers one tiny structured-output request.
+listed and one is fetched again, the Evidence Check searches GitHub and reads one timeline, and Ollama answers
+one tiny structured-output request.
 """
 
 from __future__ import annotations
@@ -63,3 +64,20 @@ def test_ollama_serves_the_configured_model_with_structured_output(settings):
         assert isinstance(json.loads(response.content)["answer"], str)
     finally:
         provider.close()
+
+
+def test_evidence_retrieval_searches_and_reads_the_timeline_read_only(settings, github):
+    from app.services.evidence_retrieval import EvidenceRetriever
+
+    project = load_projects_file(settings.projects_file)[0]
+    issues = github.list_open_issues(project.repository).issues
+    if not issues:
+        pytest.skip(f"{project.repository} has no open issues to check.")
+    result = EvidenceRetriever(github).retrieve(project, issues[0], open_issues=issues)
+    assert result.status in {"complete", "partial", "skipped"}, result.messages
+    assert "timeline" in result.sources_searched
+    for query in result.queries:
+        assert query.query.startswith(f"repo:{project.repository} is:")
+    for candidate in result.candidates:
+        assert candidate.number != issues[0].number
+        assert candidate.url.lower().startswith(f"https://github.com/{project.repository.lower()}/")

@@ -61,6 +61,8 @@ def build_services(
         timeout_s=settings.github_timeout_s,
         cache_ttl_s=settings.issue_cache_ttl_s,
         verify=build_ssl_context(settings.ca_bundle),
+        evidence_cache_ttl_s=settings.evidence_cache_ttl_s,
+        search_max_per_minute=settings.github_search_max_per_minute,
     )
     llm = llm_provider or OllamaProvider(
         base_url=settings.ollama_base_url,

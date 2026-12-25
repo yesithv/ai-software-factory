@@ -68,3 +68,17 @@ def test_validates_optional_ca_bundle_path(tmp_path):
     bundle = tmp_path / "corp.pem"
     bundle.write_text("placeholder", encoding="utf-8")
     assert load_settings({"FACTORY_CA_BUNDLE": str(bundle)}).ca_bundle == bundle
+
+
+def test_evidence_settings_have_documented_defaults_and_bounds():
+    settings = load_settings({})
+    assert (settings.evidence_search_terms, settings.evidence_max_retrieved, settings.evidence_max_candidates,
+            settings.evidence_excerpt_chars, settings.evidence_cache_ttl_s) == (6, 30, 8, 600, 600)
+    assert settings.github_search_max_per_minute is None
+    assert load_settings({"GITHUB_SEARCH_MAX_PER_MINUTE": "5"}).github_search_max_per_minute == 5
+    with pytest.raises(ConfigError, match="EVIDENCE_SEARCH_TERMS"):
+        load_settings({"EVIDENCE_SEARCH_TERMS": "7"})  # GitHub allows at most five OR operators
+    with pytest.raises(ConfigError, match="GITHUB_SEARCH_MAX_PER_MINUTE"):
+        load_settings({"GITHUB_SEARCH_MAX_PER_MINUTE": "31"})
+    with pytest.raises(ConfigError, match="EVIDENCE_MAX_CANDIDATES cannot be larger"):
+        load_settings({"EVIDENCE_MAX_RETRIEVED": "5", "EVIDENCE_MAX_CANDIDATES": "8"})

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import ssl
 import threading
 import time
+from collections import deque
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -12,6 +14,7 @@ import httpx
 
 from ..domain.errors import GitHubError, ReadOnlyViolation
 from ..logging_setup import get_logger
+from ..schemas.evidence import GitHubItem, SearchResult, TimelineLinks
 from ..schemas.issue import GitHubStatus, IssueListResult, IssueSnapshot, RateLimitInfo, RepositoryInfo
 from ..schemas.project import validate_repository
 from .tls import build_ssl_context, is_certificate_error
@@ -20,7 +23,14 @@ log = get_logger("github")
 
 READ_ONLY_METHODS = frozenset({"GET", "HEAD"})
 MAX_ISSUE_NUMBER = 2**31 - 1
-USER_AGENT = "ai-software-factory/0.1 (read-only)"
+USER_AGENT = "ai-software-factory/0.2 (read-only)"
+# Search pacing defaults (GitHub allows 10 search requests/minute anonymously and 30 with a token).
+SEARCH_PER_MINUTE_ANONYMOUS = 8
+SEARCH_PER_MINUTE_TOKEN = 25
+# A rate-limited evidence request is retried once, and only if GitHub asks to wait at most this long.
+MAX_RATE_LIMIT_WAIT_S = 65.0
+MAX_TIMELINE_PAGES = 3
+COMMIT_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 
 
 def _enforce_read_only(request: httpx.Request) -> None:
@@ -40,6 +50,115 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class SearchPacer:
+    """Client-side pacing for the search API: at most `max_per_minute` requests in any 60-second window."""
+
+    WINDOW_S = 60.0
+
+    def __init__(self, max_per_minute: int, *, clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        self.max_per_minute = max(1, max_per_minute)
+        self._clock = clock
+        self._sleep = sleep
+        self._stamps: deque[float] = deque()
+        self._lock = threading.Lock()
+
+    def wait(self) -> float:
+        """Block until another search request is allowed; return the seconds waited."""
+        with self._lock:
+            now = self._clock()
+            self._trim(now)
+            waited = 0.0
+            if len(self._stamps) >= self.max_per_minute:
+                waited = max(0.0, self._stamps[0] + self.WINDOW_S - now)
+                if waited:
+                    self._sleep(waited)
+                now = max(self._clock(), now + waited)
+                self._trim(now)
+            self._stamps.append(now)
+            return waited
+
+    def _trim(self, now: float) -> None:
+        while self._stamps and now - self._stamps[0] >= self.WINDOW_S:
+            self._stamps.popleft()
+
+
+def _same_repository(api_url: str | None, repository: str) -> bool:
+    return bool(api_url) and api_url.lower().rstrip("/").endswith(f"/repos/{repository.lower()}")
+
+
+def parse_timeline(events: list[Any], repository: str) -> TimelineLinks:
+    """Keep the links GitHub reports for an Issue: same-repository cross-references and closing commits."""
+    links = TimelineLinks()
+    seen: set[int] = set()
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("event")
+        if kind == "cross-referenced":
+            source = (event.get("source") or {}).get("issue")
+            if not isinstance(source, dict) or not _same_repository(source.get("repository_url"), repository):
+                continue
+            try:
+                item = issue_to_item(repository, source)
+            except GitHubError:
+                continue
+            if item.number not in seen:
+                seen.add(item.number)
+                links.cross_references.append(item)
+        elif kind == "closed" and event.get("commit_id"):
+            sha = str(event["commit_id"])
+            commit_url = event.get("commit_url")
+            if commit_url and f"/repos/{repository.lower()}/commits/" not in str(commit_url).lower():
+                continue  # closed by a commit in another repository
+            if COMMIT_SHA_RE.match(sha) and sha not in links.closing_commits:
+                links.closing_commits.append(sha)
+    return links
+
+
+def issue_to_item(repository: str, raw: dict[str, Any]) -> GitHubItem:
+    """An Issue-API object (issues and pull requests share it) as a GitHubItem."""
+    try:
+        pull = raw.get("pull_request")
+        number = int(raw["number"])
+        return GitHubItem(
+            repository=repository,
+            number=number,
+            kind="pr" if isinstance(pull, dict) else "issue",
+            title=str(raw.get("title") or ""),
+            body=str(raw.get("body") or ""),
+            state=str(raw.get("state") or "unknown"),
+            state_reason=raw.get("state_reason") or None,
+            merged_at=_parse_dt(pull.get("merged_at")) if isinstance(pull, dict) else None,
+            closed_at=_parse_dt(raw.get("closed_at")),
+            url=str(raw.get("html_url") or f"https://github.com/{repository}/issues/{number}"),
+            labels=[str(label.get("name")) for label in raw.get("labels") or [] if isinstance(label, dict)],
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise GitHubError("GitHub returned an issue in an unexpected format.", code="GITHUB_UNAVAILABLE") from exc
+
+
+def pull_to_item(repository: str, raw: dict[str, Any]) -> GitHubItem:
+    """A Pull-Request-API object as a GitHubItem."""
+    try:
+        number = int(raw["number"])
+        return GitHubItem(
+            repository=repository,
+            number=number,
+            kind="pr",
+            title=str(raw.get("title") or ""),
+            body=str(raw.get("body") or ""),
+            state=str(raw.get("state") or "unknown"),
+            merged_at=_parse_dt(raw.get("merged_at")),
+            closed_at=_parse_dt(raw.get("closed_at")),
+            url=str(raw.get("html_url") or f"https://github.com/{repository}/pull/{number}"),
+            labels=[str(label.get("name")) for label in raw.get("labels") or [] if isinstance(label, dict)],
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise GitHubError("GitHub returned a pull request in an unexpected format.",
+                          code="GITHUB_UNAVAILABLE") from exc
+
+
 class GitHubRestReader:
     provider_name = "github-rest"
 
@@ -54,6 +173,10 @@ class GitHubRestReader:
         transport: httpx.BaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
         verify: ssl.SSLContext | bool | None = None,
+        evidence_cache_ttl_s: int = 600,
+        search_max_per_minute: int | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        wall_clock: Callable[[], float] = time.time,
     ) -> None:
         headers = {
             "Accept": "application/vnd.github+json",
@@ -64,11 +187,19 @@ class GitHubRestReader:
             headers["Authorization"] = f"Bearer {token}"
         self._has_token = bool(token)
         self._cache_ttl_s = cache_ttl_s
+        self._evidence_cache_ttl_s = evidence_cache_ttl_s
         self._max_pages = max_pages
         self._clock = clock
+        self._sleep = sleep
+        self._wall_clock = wall_clock
         self._cache: dict[str, tuple[float, IssueListResult]] = {}
+        self._search_cache: dict[tuple[str, str, int], tuple[float, SearchResult]] = {}
         self._lock = threading.Lock()
         self._rate_limit: RateLimitInfo | None = None
+        self._pacer = SearchPacer(
+            search_max_per_minute or (SEARCH_PER_MINUTE_TOKEN if token else SEARCH_PER_MINUTE_ANONYMOUS),
+            clock=clock, sleep=sleep,
+        )
         self._client = httpx.Client(
             base_url=api_url,
             headers=headers,
@@ -87,6 +218,10 @@ class GitHubRestReader:
     @property
     def last_rate_limit(self) -> RateLimitInfo | None:
         return self._rate_limit
+
+    @property
+    def search_per_minute(self) -> int:
+        return self._pacer.max_per_minute
 
     def close(self) -> None:
         self._client.close()
@@ -193,7 +328,89 @@ class GitHubRestReader:
             message=message,
         )
 
+    # ------------------------------------------------------------------ evidence (read-only)
+
+    def search_issues(self, repository: str, query: str, *, per_page: int = 30) -> SearchResult:
+        """Run one `GET /search/issues` query (paced, cached per repository and query)."""
+        repository = self._validate_repository(repository)
+        if f"repo:{repository}".lower() not in query.lower():
+            raise GitHubError("Evidence searches must be limited to the project repository.", code="INVALID_INPUT")
+        per_page = max(1, min(int(per_page), 100))
+        key = (repository.lower(), query, per_page)
+        if self._evidence_cache_ttl_s > 0:
+            with self._lock:
+                cached = self._search_cache.get(key)
+            if cached and cached[0] > self._clock():
+                return cached[1].model_copy(update={"from_cache": True})
+
+        self._pacer.wait()
+        response = self._get_evidence("/search/issues", params={"q": query, "per_page": per_page},
+                                      repository=repository)
+        data = self._json(response, dict)
+        raw_items = data.get("items")
+        if not isinstance(raw_items, list):
+            raise GitHubError("GitHub returned an unexpected search response.", code="GITHUB_UNAVAILABLE")
+        result = SearchResult(
+            query=query,
+            items=[issue_to_item(repository, raw) for raw in raw_items if isinstance(raw, dict)],
+            total_count=int(data.get("total_count") or 0),
+            incomplete_results=bool(data.get("incomplete_results")),
+        )
+        if self._evidence_cache_ttl_s > 0:
+            with self._lock:
+                self._search_cache[key] = (self._clock() + self._evidence_cache_ttl_s, result)
+        return result
+
+    def issue_timeline(self, repository: str, number: int) -> TimelineLinks:
+        repository = self._validate_repository(repository)
+        self._validate_number(number)
+        events: list[Any] = []
+        for page in range(1, MAX_TIMELINE_PAGES + 1):
+            response = self._get_evidence(f"/repos/{repository}/issues/{number}/timeline",
+                                          params={"per_page": 100, "page": page}, repository=repository,
+                                          issue=number)
+            events += self._json(response, list)
+            if 'rel="next"' not in response.headers.get("link", ""):
+                break
+        return parse_timeline(events, repository)
+
+    def pulls_for_commit(self, repository: str, sha: str) -> list[GitHubItem]:
+        repository = self._validate_repository(repository)
+        if not COMMIT_SHA_RE.match(sha or ""):
+            raise GitHubError(f"Invalid commit SHA: {sha!r}.", code="INVALID_INPUT")
+        response = self._get_evidence(f"/repos/{repository}/commits/{sha}/pulls", repository=repository)
+        pulls = []
+        for raw in self._json(response, list):
+            base_repo = ((raw.get("base") or {}).get("repo") or {}).get("full_name") if isinstance(raw, dict) else None
+            if isinstance(raw, dict) and (base_repo is None or base_repo.lower() == repository.lower()):
+                pulls.append(pull_to_item(repository, raw))
+        return pulls
+
+    def get_item(self, repository: str, number: int) -> GitHubItem:
+        """An Issue or Pull Request by number (used for `#N` mentions in the analyzed Issue)."""
+        repository = self._validate_repository(repository)
+        self._validate_number(number)
+        response = self._get_evidence(f"/repos/{repository}/issues/{number}", repository=repository, issue=number)
+        return issue_to_item(repository, self._json(response, dict))
+
     # ------------------------------------------------------------------ internals
+
+    @staticmethod
+    def _validate_number(number: int) -> None:
+        if not isinstance(number, int) or not 1 <= number <= MAX_ISSUE_NUMBER:
+            raise GitHubError(f"Invalid issue number: {number!r}.", code="INVALID_INPUT")
+
+    def _get_evidence(self, path: str, **kwargs: Any) -> httpx.Response:
+        """GET with one retry when GitHub asks to wait a short time (Retry-After or X-RateLimit-Reset)."""
+        try:
+            return self._get(path, **kwargs)
+        except GitHubError as exc:
+            wait = getattr(exc, "retry_after_s", None)
+            if exc.code != "GITHUB_RATE_LIMITED" or wait is None or wait > MAX_RATE_LIMIT_WAIT_S:
+                raise
+            log.warning("GitHub rate limit reached; retrying once in %.0f s", wait)
+            self._sleep(wait)
+            return self._get(path, **kwargs)
 
     @staticmethod
     def _validate_repository(repository: str) -> str:
@@ -257,11 +474,15 @@ class GitHubRestReader:
         target = f"issue #{issue} in {repository}" if issue else (f"repository {repository}" if repository else "GitHub")
 
         remaining = response.headers.get("x-ratelimit-remaining")
-        if status == 429 or (status == 403 and (remaining == "0" or "rate limit" in api_message.lower())):
+        retry_after = response.headers.get("retry-after")
+        if status == 429 or (status == 403 and (remaining == "0" or retry_after is not None
+                                                or "rate limit" in api_message.lower())):
             reset_text = ""
             if self._rate_limit and self._rate_limit.reset_at:
                 reset_text = f" The limit resets at {self._rate_limit.reset_at.strftime('%H:%M UTC')}."
-            return GitHubError(f"GitHub rate limit exceeded.{reset_text}", code="GITHUB_RATE_LIMITED", detail=detail)
+            error = GitHubError(f"GitHub rate limit exceeded.{reset_text}", code="GITHUB_RATE_LIMITED", detail=detail)
+            error.retry_after_s = self._retry_after_seconds(retry_after, response.headers.get("x-ratelimit-reset"))
+            return error
         if status == 401:
             message = (
                 "GitHub rejected the configured token (it may be invalid or expired)."
@@ -279,6 +500,19 @@ class GitHubRestReader:
                                code="GITHUB_NOT_FOUND", detail=detail)
         return GitHubError(f"GitHub returned an unexpected response (HTTP {status}).", code="GITHUB_UNAVAILABLE",
                            detail=detail)
+
+    def _retry_after_seconds(self, retry_after: str | None, reset: str | None) -> float | None:
+        if retry_after is not None:
+            try:
+                return max(0.0, float(retry_after))
+            except ValueError:
+                return None
+        if reset is not None:
+            try:
+                return max(0.0, float(reset) - self._wall_clock()) + 1.0
+            except ValueError:
+                return None
+        return None
 
     @staticmethod
     def _json(response: httpx.Response, expected: type) -> Any:
