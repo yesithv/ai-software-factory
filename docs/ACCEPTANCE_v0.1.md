@@ -1,6 +1,6 @@
 # MVP v0.1 acceptance matrix
 
-Source: [product requirements, sections 7–9](../AI_FACTORY_REQUIREMENTS.md). **Pass** means the cited evidence covers the requirement; **Partial** means some behavior is verified but a condition is untested or unmet; **Gap** means the behavior is absent.
+Source: [product requirements, sections 7–9](AI_FACTORY_REQUIREMENTS.md). **Pass** means the cited evidence covers the requirement; **Partial** means some behavior is verified but a condition is untested or unmet; **Gap** means the behavior is absent.
 
 > Evidence below refers to the code at tag `v0.1.0`. Slice 6 (analysis prompt `issue-analysis/v1.1`) replaced the #84 replay test with `test_issue_84_constraint_is_traced_and_nothing_is_invented`; the constraint guard keeps its unit tests. See [ACCEPTANCE_SLICE_6.md](ACCEPTANCE_SLICE_6.md).
 

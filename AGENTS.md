@@ -1,0 +1,51 @@
+# Working rules for coding agents — AI Software Factory
+
+These rules apply to every chat and every slice. The owner (@yesithv) wants a **lightweight process**: small, working increments that move the Factory towards its first complete cycle as fast as possible.
+
+## Goal
+
+First complete MVP cycle: GitHub Issue → AI analysis + evidence check → **human approval verified from GitHub** → coding agent in an isolated checkout → tests → PR to `dev` opened with a separate bot identity.
+Prefer the shortest safe path to that cycle over polish.
+
+## Sources of truth
+
+- Master spec: `docs/AI_FACTORY_REQUIREMENTS.md`.
+- Current slice brief: `docs/SLICE_<N>_REQUIREMENTS.md`.
+- Known debt: `docs/TECH_DEBT.md`. Read it before planning. Do not fix debt unless the brief asks for it.
+
+## Environment
+
+Windows, PowerShell, Python 3.13, Ollama `llama3.2:latest` on CPU (live model runs take minutes). Use the commands documented in `README.md`.
+
+## Hard safety rules (never break)
+
+1. The Factory never writes to GitHub. The REST adapter is GET/HEAD only; GraphQL runs only allowlisted queries, never mutations. The Factory never approves, merges, closes, labels or comments.
+2. You never push, tag, rewrite history, delete branches or change remotes. The owner does that.
+3. Never print, log, store or commit secrets. `.env` stays ignored. Before each commit, scan new or changed fixtures and recordings for `ghp_`, `github_pat_`, `Authorization`, `Bearer` and local user paths.
+4. Never modify `instance/factory.db` directly. Schema changes go through `app/db/migrations.py` (backup first). Real-data checks run on a temporary copy outside the repo, deleted afterwards.
+5. All UI text is English (en-US).
+6. All LLM output is a proposal. Validation may only downgrade a recommendation, never upgrade it.
+
+## Lightweight process
+
+- **Branch:** one per slice, `slice-<N>-<short-name>`, created from up-to-date `main`.
+- **Start:** post a plan of at most 15 lines (files, approach, risks) and **continue without waiting** for approval.
+- **Decide defaults yourself.** No question wizards. List the assumptions you made in the final summary.
+- **Stop and ask only if:**
+  - a hard safety rule or a hard guarantee would fail;
+  - a secret is found;
+  - the work needs a GitHub write, a new token or a new token scope;
+  - real user data would be migrated, changed or deleted;
+  - the brief is contradictory or impossible as written.
+- **Not a reason to stop:** quality changes in llama3.2 output (wording, confidence, classification). Record them as `known_failures` and, if they matter, in `docs/TECH_DEBT.md`.
+- **Live Ollama regression** only when a prompt changes. Otherwise run the offline suite only.
+- **Commits:** at least one per slice, Conventional Commits, offline suite green in every commit.
+- **Tech debt:** anything postponed, simplified or knowingly weak gets a row in `docs/TECH_DEBT.md` in the same commit.
+- **Done means demoable:** each slice ends with something the owner can see working in the UI.
+
+## End-of-slice summary (max 15 lines)
+
+1. What works now and how to see it in the UI.
+2. Tests run and their results.
+3. Assumptions made and debt added (TD IDs).
+4. Output of `git --no-pager log --oneline main..HEAD` and `git status --short`.
