@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% import "partials/_analysis.html" as analysis with context %}
 {% import "partials/_evidence.html" as evidence_ui with context %}
+{% import "partials/_approval.html" as approval_ui with context %}
 {% block title %}Issue #{{ number }}{% endblock %}
 {% block content %}
 <nav class="breadcrumb" aria-label="Breadcrumb"><a href="{{ url_for('issues.index') }}">Issues</a> <span aria-hidden="true">/</span> <span>#{{ number }}</span></nav>
@@ -67,7 +68,9 @@
   </section>
 
   <div class="analysis-column">
-    {{ analysis.analysis_panel(issue, proposal, outdated, model, active_run, queue_position, evidence) }}
+    {% if proposal and approval %}{{ approval_ui.approval_card(issue, approval) }}{% endif %}
+
+    {{ analysis.analysis_panel(issue, proposal, outdated, model, active_run, queue_position, evidence, approval) }}
 
     {{ evidence_ui.evidence_panel(issue, evidence, evidence_history, latest_evidence_id, evidence_run, evidence_queue_position, active_run is not none, evidence_failed_run) }}
 

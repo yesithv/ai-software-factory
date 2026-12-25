@@ -6,8 +6,9 @@ from ..container import services
 from ..db.runs import DuplicateRunError
 from ..domain.errors import FactoryError
 from ..domain.states import KIND_ANALYSIS, KIND_EVIDENCE, RunState
+from ..services.approval_service import BATCH_MAX_ISSUES
 from ..services.issue_service import build_rows
-from ._helpers import active_project
+from ._helpers import active_project, safe_next_url
 
 bp = Blueprint("issues", __name__, url_prefix="/issues")
 
@@ -23,6 +24,14 @@ EVIDENCE_FILTERS = {
     "candidates": "Has candidates",
     "duplicates": "Possible duplicates",
     "resolved": "Possibly resolved work",
+}
+APPROVAL_FILTERS = {
+    "": "Any",
+    "pending": "Pending approval",
+    "approved": "Approved",
+    "changes_requested": "Changes requested",
+    "rejected": "Rejected",
+    "stale": "Stale",
 }
 
 
@@ -50,13 +59,20 @@ def index():
     evidence_key = request.args.get("evidence", "")
     if evidence_key not in EVIDENCE_FILTERS:
         evidence_key = ""
+    approval_key = request.args.get("approval", "")
+    if approval_key not in APPROVAL_FILTERS:
+        approval_key = ""
     active = svc.runs.active_by_issue(project.slug, kind=KIND_ANALYSIS)
     rows = build_rows(view.issues, svc.proposals.latest_by_issue(project.slug), active,
                       svc.evidence_store.latest_by_issue(project.slug))
+    approvals = svc.approvals.views_by_issue(project.slug, view.issues)
     if analysis_key:
         rows = [row for row in rows if row.analysis_key == analysis_key]
     if evidence_key:
         rows = [row for row in rows if row.matches_evidence(evidence_key)]
+    if approval_key:
+        rows = [row for row in rows if row.issue.number in approvals
+                and approvals[row.issue.number].state == approval_key]
     selected: list[int] = []
     if request.args.get("select") == "pending":
         selected = [row.issue.number for row in rows if row.analysis_key == "pending"][: project.max_batch_size]
@@ -69,6 +85,9 @@ def index():
         analysis_filters=ANALYSIS_FILTERS,
         evidence_key=evidence_key,
         evidence_filters=EVIDENCE_FILTERS,
+        approval_key=approval_key,
+        approval_filters=APPROVAL_FILTERS,
+        approvals=approvals,
         project_statuses=svc.project_status.list_statuses(project),
         selected=selected,
         positions=svc.runs.queue_positions() if active else {},
@@ -157,7 +176,58 @@ def _render_detail(number: int, *, proposal_id: str | None, evidence_id: int | N
         evidence_queue_position=svc.runs.queue_positions().get(evidence_active.id) if evidence_active else None,
         evidence_failed_run=evidence_failed,
         project_status=svc.project_status.issue_status(project, number),
+        approval=svc.approvals.view(project.slug, shown, issue) if shown else None,
     )
+
+
+@bp.post("/<int:number>/approvals")
+def check_approvals(number: int):
+    """Read the Issue comments on GitHub and verify approval commands (synchronous, read-only)."""
+    project = active_project()
+    if project is None:
+        flash("Add a project before checking approvals.", "error")
+        return redirect(url_for("projects.index"))
+    try:
+        result = services().approvals.check(project, number)
+    except FactoryError as exc:
+        flash(_error_text(exc), "error")
+        return redirect(url_for("issues.detail", number=number, _anchor="approval"))
+    flash(result.summary, "success" if result.view.decision else "info")
+    return redirect(url_for("issues.detail", number=number, _anchor="approval"))
+
+
+@bp.post("/approvals")
+def check_approvals_batch():
+    """Check approvals for every open Issue whose current proposal still matches the Issue."""
+    back = safe_next_url(request.form.get("next"), url_for("dashboard.index"))
+    project = active_project()
+    if project is None:
+        flash("Add a project before checking approvals.", "error")
+        return redirect(url_for("projects.index"))
+    svc = services()
+    view = svc.issues.list_issues(project)
+    if view.error is not None:
+        flash(_error_text(view.error), "error")
+        return redirect(back)
+    rows = build_rows(view.result.issues, svc.proposals.latest_by_issue(project.slug), {})
+    numbers = [row.issue.number for row in rows if row.proposal is not None and not row.outdated]
+    if not numbers:
+        flash("No open Issue has an up-to-date AI proposal to check. Analyze an Issue first.", "info")
+        return redirect(back)
+    result = svc.approvals.check_many(project, numbers[:BATCH_MAX_ISSUES])
+    skipped = result.skipped + numbers[BATCH_MAX_ISSUES:]
+    checked = len(result.checked)
+    parts = [f"{result.count(state)} {label}" for state, label in (
+        ("approved", "approved"), ("changes_requested", "with changes requested"), ("rejected", "rejected"),
+        ("pending", "pending approval"), ("stale", "stale")) if result.count(state)]
+    if checked:
+        flash(f"Checked approvals of {checked} Issue{'' if checked == 1 else 's'}: {', '.join(parts)}.", "success")
+    for number, exc in result.failed:
+        flash(f"Issue #{number} could not be checked: {_error_text(exc)}", "error")
+    if skipped:
+        flash(f"Not checked this time: {', '.join(f'#{number}' for number in skipped)}. Run the check again.",
+              "warning")
+    return redirect(back)
 
 
 @bp.post("/<int:number>/evidence")

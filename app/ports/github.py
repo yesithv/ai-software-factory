@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from ..schemas.approval import IssueComment
 from ..schemas.evidence import GitHubItem, SearchResult, TimelineLinks
 from ..schemas.issue import GitHubStatus, IssueListResult, IssueSnapshot
 
@@ -36,6 +37,12 @@ class EvidenceReader(GitHubReader, Protocol):
     def pulls_for_commit(self, repository: str, sha: str) -> list[GitHubItem]: ...
 
     def get_item(self, repository: str, number: int) -> GitHubItem: ...
+
+
+class ApprovalReader(GitHubReader, Protocol):
+    """Reads the Issue comments in which the owner approves, requests changes on or rejects a proposal."""
+
+    def list_issue_comments(self, repository: str, number: int) -> list[IssueComment]: ...
 
 
 class GitHubWriter(Protocol):

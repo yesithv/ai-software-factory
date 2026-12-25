@@ -476,3 +476,54 @@ def test_token_info_reports_type_and_scopes_without_the_token():
     assert anonymous.token_info().configured is False and recorder.requests == []
     no_header, _ = make_reader(lambda request: httpx.Response(200, json={"login": "app"}), token="github_pat_" + "g" * 30)
     assert no_header.token_info().scopes is None
+
+
+# ---------------------------------------------------------------- Approval Gate: Issue comments
+
+
+def raw_comment(comment_id: int, body: str = "/approve abc123def456", *, login="yesithv", user_type="User",
+                created="2026-12-25T10:00:00Z", updated=None):
+    return {"id": comment_id, "html_url": f"https://github.com/{REPO}/issues/84#issuecomment-{comment_id}",
+            "body": body, "user": {"login": login, "type": user_type} if login else None,
+            "created_at": created, "updated_at": updated or created}
+
+
+def test_issue_comments_are_read_with_get_only_across_pages():
+    def handler(request):
+        assert request.url.path == f"/repos/{REPO}/issues/84/comments"
+        page = int(request.url.params["page"])
+        link = f'<https://api.github.com/repos/{REPO}/issues/84/comments?page={page + 1}>; rel="next"' if page < 3 else ""
+        return httpx.Response(200, json=[raw_comment(page * 10)], headers={"link": link})
+
+    reader, recorder = make_reader(handler)
+    comments = reader.list_issue_comments(REPO, 84)
+
+    assert [comment.id for comment in comments] == [10, 20, 30]
+    assert {request.method for request in recorder.requests} == {"GET"}
+    assert [request.url.params["per_page"] for request in recorder.requests] == ["100"] * 3
+    first = comments[0]
+    assert (first.author_login, first.author_type, first.body, first.edited) == ("yesithv", "User",
+                                                                                "/approve abc123def456", False)
+
+
+def test_issue_comments_keep_edits_and_missing_authors_visible():
+    reader, _ = make_reader(lambda request: httpx.Response(200, json=[
+        raw_comment(1, updated="2026-12-25T10:05:00Z"), raw_comment(2, login=None)]))
+    edited, ghost = reader.list_issue_comments(REPO, 84)
+    assert edited.edited and (ghost.author_login, ghost.author_type) == (None, None)
+
+
+def test_issue_comments_fail_closed_when_more_pages_exist_than_are_read():
+    reader, recorder = make_reader(lambda request: httpx.Response(
+        200, json=[raw_comment(1)], headers={"link": '<https://x>; rel="next"'}))
+    with pytest.raises(GitHubError) as error:
+        reader.list_issue_comments(REPO, 84)
+    assert error.value.code == "APPROVAL_COMMENTS_INCOMPLETE"
+    assert len(recorder.requests) == 10
+
+
+@pytest.mark.parametrize("payload", [[{"id": 1}], [raw_comment(1, created=None)], ["not a comment"], {}])
+def test_malformed_issue_comments_fail_the_check(payload):
+    reader, _ = make_reader(lambda request: httpx.Response(200, json=payload))
+    with pytest.raises(GitHubError):
+        reader.list_issue_comments(REPO, 84)

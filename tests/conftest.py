@@ -19,6 +19,7 @@ from app import create_app
 from app.config import Settings
 from app.domain.errors import FactoryError, GitHubError
 from app.ports.llm import ChatMessage, LLMHealth, LLMResponse
+from app.schemas.approval import IssueComment
 from app.schemas.evidence import GitHubItem, SearchResult, TimelineLinks
 from app.schemas.issue import GitHubStatus, IssueListResult, IssueSnapshot, RateLimitInfo
 from app.schemas.project_status import ProjectBoard, ProjectFieldInfo, ProjectInfo, ProjectItemStatus, TokenInfo
@@ -86,7 +87,8 @@ class FakeGitHubReader:
     """In-memory GitHubReader (and EvidenceReader) used by route and service tests. It only reads."""
 
     # Every call name recorded in `calls`; all of them are reads.
-    READ_CALLS = frozenset({"get", "list", "status", "search", "timeline", "commit_pulls", "item", "token_info"})
+    READ_CALLS = frozenset({"get", "list", "status", "search", "timeline", "commit_pulls", "item", "token_info",
+                            "comments"})
 
     provider_name = "fake-github"
 
@@ -102,6 +104,9 @@ class FakeGitHubReader:
         self.search_error: FactoryError | None = None
         self.timeline_error: FactoryError | None = None
         self.incomplete_search = False
+        # Approval Gate: Issue comments by Issue number, and an error to raise when they are read.
+        self.comments: dict[int, list[IssueComment]] = {}
+        self.comments_error: FactoryError | None = None
         self.token = (TokenInfo(configured=True, kind="classic", scopes=["read:project"], login="octocat")
                       if auth_mode == "token" else TokenInfo(configured=False))
 
@@ -183,6 +188,21 @@ class FakeGitHubReader:
         if item is None:
             raise GitHubError(f"GitHub could not find issue #{number} in {repository}.", code="GITHUB_NOT_FOUND")
         return item
+
+    def list_issue_comments(self, repository: str, number: int) -> list[IssueComment]:
+        self.calls.append(("comments", repository, number))
+        if self.comments_error:
+            raise self.comments_error
+        return list(self.comments.get(number, []))
+
+
+def make_comment(comment_id: int, body: str, *, login: str | None = "yesithv", user_type: str | None = "User",
+                 created_at: datetime | None = None, edited: bool = False, issue: int = 84,
+                 repository: str = "octo/demo") -> IssueComment:
+    created = created_at or datetime.now(timezone.utc) + timedelta(seconds=comment_id)
+    return IssueComment(id=comment_id, author_login=login, author_type=user_type, body=body, created_at=created,
+                        updated_at=created + timedelta(minutes=5) if edited else created,
+                        url=f"https://github.com/{repository}/issues/{issue}#issuecomment-{comment_id}")
 
 
 def issue_item(issue: IssueSnapshot) -> GitHubItem:

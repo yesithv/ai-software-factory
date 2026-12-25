@@ -259,7 +259,7 @@ input[type="text"], input[type="search"], input[type="url"], input[type="number"
 .alert-meta { font-size: 0.8rem; }
 
 .banner { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.65rem 0.9rem; border-radius: 8px; margin-bottom: 1rem; font-size: 0.88rem; border: 1px solid; }
-.banner p { margin: 0; }
+.banner p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .banner-warning { background: var(--warning-bg); border-color: #f0d590; color: #4a3000; }
 .banner-warning .icon { color: var(--warning); margin-top: 0.1rem; }
 
@@ -374,7 +374,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 .run-notice { margin-bottom: 0.75rem; }
-.filters-issues { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto; }
+.filters-issues { grid-template-columns: minmax(0, 2fr) repeat(4, minmax(0, 1fr)) auto; }
 .batch-toolbar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem;
   padding: 0.85rem 1rem; margin-bottom: 0.75rem;
@@ -422,6 +422,28 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .field-help, .field-error { overflow-wrap: anywhere; }
 /* Long unbroken words or URLs in GitHub titles must wrap instead of widening the page. */
 h1, .page-subtitle, .issue-link, .issue-list li, .table td, .history-main { overflow-wrap: anywhere; }
+
+/* ---------- Approval gate (Slice 7) ---------- */
+
+.approval-card { border-top: 4px solid var(--success); scroll-margin-top: 4.5rem; }
+.banner-success { background: var(--success-bg); border-color: #bfe5cd; color: #0f3d22; }
+.banner-success .icon { color: var(--success); margin-top: 0.1rem; }
+.approval-howto { border: 1px solid var(--border); border-left: 4px solid var(--ai); border-radius: 8px; padding: 0.75rem 1rem; margin: 0.75rem 0; background: #fcfaff; }
+.approval-howto h3 { font-size: 0.95rem; margin: 0 0 0.3rem; }
+.approval-howto p { margin: 0.3rem 0; overflow-wrap: anywhere; }
+.command-list { list-style: none; margin: 0.5rem 0; padding: 0; display: grid; gap: 0.5rem; }
+.command-list li { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr) auto; gap: 0.5rem; align-items: center; }
+.command-label { font-size: 0.85rem; color: var(--muted); }
+.command-text { white-space: normal; overflow-wrap: anywhere; }
+.approval-start { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
+.btn-wrap { white-space: normal; text-align: center; }
+.decision-list { list-style: none; margin: 0.4rem 0 0; padding: 0; display: grid; gap: 0.6rem; }
+.decision-list li { border-top: 1px solid var(--border); padding-top: 0.55rem; min-width: 0; overflow-wrap: anywhere; }
+.decision-list li:first-child { border-top: none; padding-top: 0; }
+.ignored-reason { margin: 0.3rem 0 0; }
+.approval-check { margin-top: 0.5rem; }
+.approval-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-bottom: 0.75rem; }
+.approvals-summary { margin-bottom: 1.25rem; }
 
 /* ---------- Responsive ---------- */
 
@@ -479,6 +501,9 @@ h1, .page-subtitle, .issue-link, .issue-list li, .table td, .history-main { over
   .batch-actions { width: 100%; }
   .batch-actions .btn { flex: 1 1 auto; }
   .table-responsive td.cell-select { width: 100%; }
+  .command-list li { grid-template-columns: minmax(0, 1fr) auto; }
+  .command-label { grid-column: 1 / -1; }
+  .approval-stats { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 380px) {

@@ -41,12 +41,13 @@
 </form>
 {%- endmacro %}
 
-{% macro analysis_panel(issue, proposal, outdated, model, active_run=None, queue_position=None, evidence=None) -%}
+{% macro analysis_panel(issue, proposal, outdated, model, active_run=None, queue_position=None, evidence=None, approval=None) -%}
+{% set approved = approval is not none and approval.is_approved %}
 <section class="card analysis-card" id="analysis" aria-labelledby="analysis-heading">
   <div class="card-header">
     <h2 id="analysis-heading">AI analysis</h2>
     {% if proposal %}
-    <span class="badge-group">{{ ui.badge("AI-generated", "ai") }}{{ ui.badge("Proposed", "ai") }}{{ ui.badge("Not approved", "warning") }}{% if not proposal.is_current %}{{ ui.badge("Superseded", "neutral") }}{% endif %}</span>
+    <span class="badge-group">{{ ui.badge("AI-generated", "ai") }}{{ ui.badge("Proposed", "ai") }}{% if approved %}{{ ui.badge("Approved", "success", "Approval verified from GitHub") }}{% else %}{{ ui.badge("Not approved", "warning") }}{% endif %}{% if not proposal.is_current %}{{ ui.badge("Superseded", "neutral") }}{% endif %}</span>
     {% endif %}
   </div>
 
@@ -72,7 +73,11 @@
 
   <div class="banner banner-approval" role="note">
     {{ ui.icon("lock") }}
-    <p><strong>Pending approval.</strong> This is an AI proposal, not a confirmed requirement. Approvals and scope decisions happen in GitHub; the Factory does not approve anything.</p>
+    {% if approved %}
+    <p><strong>Approved.</strong> The approver approved this exact proposal version on GitHub, and the Factory verified it. It is still an AI proposal: the requirement is what the Issue says. <a href="#approval">Approval details</a></p>
+    {% else %}
+    <p><strong>{{ approval.label if approval and approval.state != "pending" else "Pending approval" }}.</strong> This is an AI proposal, not a confirmed requirement. Approvals and scope decisions happen in GitHub; the Factory only verifies them and never approves anything itself.{% if approval %} <a href="#approval">How to approve</a>{% endif %}</p>
+    {% endif %}
   </div>
 
   {% if outdated %}
@@ -220,7 +225,7 @@
     <summary>Provenance and traceability</summary>
     <dl class="meta-list meta-compact">
       <div><dt>Analysis status</dt><dd>{% if proposal.is_current %}{{ ui.badge("Current", "info") }}{% else %}{{ ui.badge("Superseded", "neutral") }}{% endif %}{% if outdated %} {{ ui.badge("Outdated", "warning") }}{% endif %}</dd></div>
-      <div><dt>Approval status</dt><dd>{{ ui.badge("Pending", "warning") }} <span class="muted small">Approvals happen in GitHub</span></dd></div>
+      <div><dt>Approval status</dt><dd>{% if approval %}{{ ui.badge(approval.label, approval.tone) }}{% else %}{{ ui.badge("Pending", "warning") }}{% endif %} <span class="muted small">Verified from the approver's comments on GitHub</span></dd></div>
       {% if proposal.run_id %}<div><dt>Execution</dt><dd><a href="{{ url_for('runs.detail', run_id=proposal.run_id) }}">Execution #{{ proposal.run_id }}</a></dd></div>{% endif %}
       <div><dt>Proposal ID</dt><dd><code class="hash">{{ proposal.proposal_id }}</code></dd></div>
       <div><dt>Provider / model</dt><dd>{{ proposal.provider }} / <code>{{ proposal.model }}</code></dd></div>
@@ -228,7 +233,8 @@
       <div><dt>Created</dt><dd>{{ proposal.created_at|utc }}</dd></div>
       <div><dt>Duration</dt><dd>{{ proposal.duration_ms|duration }} · {{ proposal.attempts }} attempt{{ "" if proposal.attempts == 1 else "s" }}</dd></div>
       <div><dt>Issue version analyzed</dt><dd><code class="hash" title="SHA-256 of the issue title and body at analysis time">{{ proposal.issue_body_hash[:12] }}</code> (updated {{ proposal.issue_updated_at|utc }})</dd></div>
-      <div><dt>Proposal content hash</dt><dd><code class="hash" title="Used by the future approval gate to detect changes">{{ proposal.content_hash[:12] }}</code></dd></div>
+      <div><dt>Proposal content hash</dt><dd><code class="hash" title="SHA-256 of the proposal content; part of the approval hash">{{ proposal.content_hash[:12] }}</code></dd></div>
+      {% if approval %}<div><dt>Approval hash</dt><dd><code class="hash" title="Identifies this exact proposal version in approval commands">{{ approval.approval_hash }}</code></dd></div>{% endif %}
       <div><dt>Evidence used</dt><dd>Issue text{% if proposal.evidence.issue_truncated %} (truncated){% endif %}, titles of {{ proposal.evidence.other_open_issues|length }} other open issues</dd></div>
     </dl>
   </details>

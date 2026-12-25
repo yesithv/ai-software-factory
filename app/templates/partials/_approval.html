@@ -1,0 +1,128 @@
+{# Approval Gate card. The Factory only reads the owner's Issue comments on GitHub; it never writes to GitHub. #}
+{% import "partials/_ui.html" as ui with context %}
+
+{% macro actor(login) -%}{% if login %}@{{ login }}{% else %}an unknown account{% endif %}{%- endmacro %}
+
+{% macro check_form(number) -%}
+<form method="post" action="{{ url_for('issues.check_approvals', number=number) }}" class="card-actions approval-check" data-disable-on-submit>
+  {{ ui.csrf_field() }}
+  <button class="btn btn-secondary" type="submit" data-busy-text="Reading comments from GitHub…">{{ ui.icon("refresh") }}<span>Check approvals</span></button>
+  <span class="muted small">Reads this Issue's comments from GitHub (read-only) and verifies the commands. Nothing is written to GitHub.</span>
+</form>
+{%- endmacro %}
+
+{% macro how_to(issue, approval) -%}
+<div class="approval-howto">
+  <h3>How to approve</h3>
+  <p class="small">Comment on the Issue on GitHub as <strong>@{{ approval.approver }}</strong> with one of these commands, then click <strong>Check approvals</strong>. The command must start a line. A newer comment overrides an earlier decision; do not edit a command comment, post a new one.</p>
+  <ul class="command-list">
+    {% for command in approval.commands %}
+    <li>
+      <span class="command-label">{{ command.label }}</span>
+      <code class="command-text">{{ command.text }}</code>
+      <button type="button" class="btn btn-secondary btn-small" data-copy="{{ command.text }}" aria-label="Copy the {{ command.label|lower }} command" hidden>Copy</button>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="small">Replace <code>&lt;reason&gt;</code> with a short explanation. {{ ui.external_link(issue.url, "Comment on Issue #%d on GitHub"|format(issue.number)) }}</p>
+</div>
+{%- endmacro %}
+
+{% macro entry_line(entry, approval) -%}
+{%- set record = entry.record -%}
+<code class="command-text">{{ entry.command_text }}</code>
+<span class="muted small">by {{ actor(record.actor_login) }} · posted <span title="{{ record.comment_created_at|utc }}">{{ record.comment_created_at|reltime }}</span>{% if record.comment_url %} · {{ ui.external_link(record.comment_url, "Comment") }}{% endif %}</span>
+{%- endmacro %}
+
+{% macro approval_card(issue, approval) -%}
+<section class="card approval-card" id="approval" aria-labelledby="approval-heading">
+  <div class="card-header">
+    <h2 id="approval-heading">Approval</h2>
+    {{ ui.badge(approval.label, approval.tone) }}
+  </div>
+
+  {% set decision = approval.decision %}
+  {% if approval.state == "approved" %}
+  <div class="banner banner-success" role="status">
+    {{ ui.icon("check") }}
+    <p><strong>Approved on GitHub.</strong> {{ actor(decision.actor_login) }} approved this exact proposal version, and the Factory verified the comment. Update the Project board manually (automation coming later).</p>
+  </div>
+  {% elif approval.state == "changes_requested" %}
+  <div class="banner banner-warning" role="status">
+    {{ ui.icon("alert") }}
+    <p><strong>Changes requested.</strong> {{ actor(decision.actor_login) }} asked for changes to this proposal. Update the Issue and analyze it again, or approve this version with a new comment.</p>
+  </div>
+  {% elif approval.state == "rejected" %}
+  <div class="banner banner-error" role="status">
+    {{ ui.icon("alert") }}
+    <p><strong>Rejected.</strong> {{ actor(decision.actor_login) }} rejected this proposal. It will not be developed.</p>
+  </div>
+  {% elif approval.state == "superseded" %}
+  <div class="banner banner-info" role="status">
+    {{ ui.icon("history") }}
+    <p><strong>Superseded.</strong> A newer analysis replaced this proposal, so decisions on its hash no longer count. <a href="{{ url_for('issues.detail', number=issue.number, _anchor='approval') }}">Approve the current proposal</a></p>
+  </div>
+  {% elif approval.state == "stale" %}
+  <div class="banner banner-warning" role="status">
+    {{ ui.icon("alert") }}
+    <p><strong>Stale.</strong> The Issue was {{ "closed" if issue.state != "open" else "edited" }} after this analysis, so decisions on its hash no longer count. {% if issue.state == "open" %}Analyze the Issue again to get a new proposal and hash.{% endif %}</p>
+  </div>
+  {% else %}
+  <p class="muted small">No verified decision yet. The proposal stays <strong>Proposed</strong> and <strong>Not approved</strong> until the approver's command is verified from GitHub.</p>
+  {% endif %}
+
+  <dl class="meta-list meta-compact">
+    <div><dt>Approval hash</dt><dd><code class="hash" title="Identifies this exact proposal version">{{ approval.approval_hash }}</code></dd></div>
+    <div><dt>Approver</dt><dd>@{{ approval.approver }}</dd></div>
+    {% if decision %}
+    <div><dt>Decision</dt><dd>{{ ui.badge(decision.decision_label, approval.tone) }} by {{ actor(decision.actor_login) }}</dd></div>
+    {% if decision.note %}<div><dt>Reason</dt><dd>{{ decision.note }}</dd></div>{% elif decision.decision != "approved" %}<div><dt>Reason</dt><dd class="muted">No reason given</dd></div>{% endif %}
+    <div><dt>Comment posted</dt><dd>{{ decision.comment_created_at|utc }} · {{ ui.external_link(decision.comment_url, "View the comment on GitHub") }}</dd></div>
+    <div><dt>Verified by the Factory</dt><dd>{{ decision.verified_at|utc }}</dd></div>
+    {% endif %}
+  </dl>
+
+  {% if approval.state == "approved" %}
+  <div class="approval-start">
+    <button type="button" class="btn btn-primary btn-wrap" disabled aria-disabled="true" aria-describedby="start-later">Start Approved Development</button>
+    <span id="start-later">{{ ui.badge("Coming later", "neutral", "The coding agent arrives in a later version") }}</span>
+  </div>
+  {% endif %}
+
+  {% if approval.accepts_commands %}
+    {% if decision %}
+    <details class="help approval-change">
+      <summary>Change the decision</summary>
+      {{ how_to(issue, approval) }}
+    </details>
+    {% else %}
+    {{ how_to(issue, approval) }}
+    {% endif %}
+  {% endif %}
+
+  {{ check_form(issue.number) }}
+
+  {% if approval.overridden %}
+  <details class="help">
+    <summary>{{ approval.overridden|length }} earlier decision{{ "" if approval.overridden|length == 1 else "s" }} overridden by a newer one</summary>
+    <ul class="decision-list">
+      {% for entry in approval.overridden %}<li>{{ entry_line(entry, approval) }}</li>{% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+
+  {% if approval.ignored %}
+  <div class="approval-ignored">
+    <h3 class="subheading">Ignored commands</h3>
+    <ul class="decision-list">
+      {% for entry in approval.ignored %}
+      <li>
+        {{ entry_line(entry, approval) }}
+        <p class="small ignored-reason">{{ ui.badge("Ignored", "neutral") }} {% if entry.reason == "wrong_author" %}Written by {{ actor(entry.record.actor_login) }}, not by the approver @{{ approval.approver }}.{% else %}{{ entry.reason_text }}{% endif %}</p>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+</section>
+{%- endmacro %}

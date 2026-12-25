@@ -5,11 +5,13 @@ local LLM (Ollama), checks GitHub for possible duplicates and already resolved w
 **proposal** for a human to review.
 
 **MVP v0.1** implements the first two stages of the target workflow. **Slice 6** (the first slice of v0.2)
-adds the read-only **Evidence Check** and **GitHub Project status**:
+adds the read-only **Evidence Check** and **GitHub Project status**. **Slice 7** adds the read-only
+**Approval Gate**: you approve one exact proposal version with a comment on the Issue, and the Factory
+verifies it without writing anything to GitHub:
 
 ```
 GitHub Issue → AI analysis + Evidence Check → Human approval → Automated development → PR review → Deployment
-   (v0.1)        (v0.1)       (Slice 6)          (v0.2)            (v0.3)                (later)      (later)
+   (v0.1)        (v0.1)       (Slice 6)         (Slice 7)          (v0.3)                (later)      (later)
 ```
 
 The Factory is a standalone application. **Run For Win** (`yesithv/lego-custom-character`) is only the first
@@ -23,7 +25,8 @@ Nothing in the code depends on a specific project.
 | Lists real open Issues of the selected repository (GitHub REST, read-only) | Write to GitHub: no comments, labels, closures, Project field updates, branches or PRs |
 | Analyzes one Issue or a bounded batch with Ollama `llama3.2:latest` in the background | Modify repository code or run a coding agent |
 | Separates the **original Issue (confirmed)** from **AI proposals (unconfirmed)** | Treat AI output as confirmed requirements |
-| Verifies every quoted piece of evidence against the original text | Infer approvals; every proposal stays **Pending approval** |
+| Verifies every quoted piece of evidence against the original text | Infer approvals: a proposal stays **Pending approval** until your own `/approve` comment is verified |
+| **Approval Gate**: verifies your `/approve`, `/changes` or `/reject` comment for one exact proposal hash (read-only) | Approve, comment, label or close anything itself; it only reads your comments |
 | **Evidence Check**: finds possible duplicates, possibly resolved work and GitHub's own links, as candidates | Present a candidate as a confirmed duplicate or fix; only you decide |
 | Shows the Issue's GitHub Project **Status**, **Approval Type** and **Approval Decision** (read-only) | Change any Project field |
 | Stores projects, issue snapshots, proposals, Evidence Checks and executions in SQLite | Need any cloud service besides the GitHub API |
@@ -53,6 +56,35 @@ The issue page groups the result as **Linked on GitHub**, **Possible duplicates*
 **Related** and **Reviewed – not related**, each item badged **Candidate – not confirmed**. If the model is
 unavailable or GitHub rate-limits the search, the check ends as *Partial* or *Failed* with the error, and the
 analysis proposal is kept.
+
+### Approval Gate
+
+Each proposal has a 12-character **approval hash**: SHA-256 over canonical JSON of the repository, Issue number,
+proposal ID, proposal version (its existing content hash), prompt version and the Issue title and body it
+analyzed. The Issue page shows it in **How to approve**, with copy buttons:
+
+| Comment on the Issue | Decision |
+|---|---|
+| `/approve <hash>` | Approved |
+| `/changes <hash> <reason>` | Changes requested |
+| `/reject <hash> <reason>` | Rejected |
+
+The command must start a line (leading spaces allowed); quoted lines (`>`) and fenced code blocks are skipped,
+and only the first command of a comment counts. **Check approvals** (Issue page, or the batch action on the
+Dashboard) reads the Issue and its comments with `GET` requests and accepts a command only if:
+
+1. it was written by `FACTORY_APPROVER_LOGIN` (default `yesithv`) with a `User` account, not a bot;
+2. the comment was never edited (post a new comment instead of editing);
+3. the hash belongs to a proposal of this Issue, and that proposal is the latest one (otherwise *Superseded*);
+4. the comment is newer than the proposal;
+5. the Issue is open and its title and body are unchanged since the analysis (otherwise *Stale*).
+
+The most recent valid decision wins, so a later `/changes` overrides an earlier `/approve`. Ignored commands are
+listed with their reason. Every verified command is appended to the `approval_decisions` table (never updated or
+deleted). The state shown is always worked out again from that log and the Issue as it is now, so a
+re-analysis immediately supersedes an approval and an edited or closed Issue immediately makes it stale.
+Approved proposals show a disabled **Start Approved Development** button (*Coming later*). Update the
+GitHub Project board yourself; the Factory does not change it.
 
 ## Requirements (Windows)
 
@@ -111,19 +143,21 @@ and press `F5` with the **AI Software Factory** launch configuration.
 
 ## Using the Factory
 
-1. **Dashboard**: shows the selected project, GitHub and Ollama connectivity, open issue and run counts, and
-   recent executions. Use the **Active project** selector in the sidebar to switch projects (Run For Win is
-   the default).
-2. **Issues**: real open Issues, with search (text or `#number`), label filter, the latest analysis status,
-   the **Project status** column and the **Evidence check** column with its filter (*Has candidates*,
-   *Possible duplicates*, *Possibly resolved work*).
+1. **Dashboard**: shows the selected project, GitHub and Ollama connectivity, open issue and run counts, the
+   **Approvals** card (approved proposals waiting for development, proposals pending approval and the batch
+   **Check approvals** action), and recent executions. Use the **Active project** selector in the sidebar to
+   switch projects (Run For Win is the default).
+2. **Issues**: real open Issues, with search (text or `#number`), label filter, the latest analysis status
+   with its approval state, the **Project status** column and the **Evidence check** column, and filters for
+   the evidence (*Has candidates*, *Possible duplicates*, *Possibly resolved work*) and the approval state.
    - **Analyze** queues one analysis (followed by an Evidence Check).
    - Select several issues with the checkboxes and use **Analyze selected** for a bounded batch (the project's
      *max batch size*, 5 for Run For Win). GitHub searches are paced to stay under the rate limits.
    - Clicking again while an analysis is queued or running does not create a second run.
 3. **Issue detail**: on the left, the original Issue from GitHub (**Confirmed source: GitHub**) and its
-   **GitHub Project status**. On the right, the **AI analysis**, always badged **AI-generated**, **Proposed**
-   and **Not approved**, with a **Pending approval** notice, followed by the **Evidence check**.
+   **GitHub Project status**. On the right, the **Approval** card (state, approval hash, how to approve, the
+   verified decision and ignored commands), then the **AI analysis**, always badged **AI-generated** and
+   **Proposed**, and **Not approved** until an approval is verified, followed by the **Evidence check**.
    - Each quote shows whether it was found in the issue (*Exact quote*, *Approximate quote* or
      *Not found in the issue*).
    - Warnings explain what the Factory detected (for example numbers not present in the issue).
@@ -139,8 +173,8 @@ and press `F5` with the **AI Software Factory** launch configuration.
    owner and number are read, and the names of the *Status*, *Approval Type* and *Approval Decision* fields),
    **Test GitHub Project access**, and the Evidence Check limits.
 
-Approvals happen in GitHub: copy what you accept from the proposal into the Issue yourself. The Factory
-never publishes anything.
+Approvals happen in GitHub: comment `/approve <hash>` on the Issue yourself, then click **Check approvals**.
+Copy what you accept from the proposal into the Issue yourself. The Factory never publishes anything.
 
 ## Configuration
 
@@ -172,6 +206,7 @@ All settings are environment variables, read from `.env` at start-up (real envir
 | `OLLAMA_NUM_CTX` | `8192` | Context window requested from Ollama; fewer candidates are sent if they do not fit |
 | `OLLAMA_ALLOW_REMOTE` | `false` | Allow a non-local Ollama server (issue text is sent to it) |
 | `LLM_MAX_ATTEMPTS` | `2` | Attempts per model call; the retry asks the model to fix invalid output |
+| `FACTORY_APPROVER_LOGIN` | `yesithv` | The only GitHub user whose Issue comments can approve, request changes or reject |
 | `FACTORY_QUEUE_CAPACITY` | `50` | Maximum queued runs |
 
 Projects (repository, branches, stack, description, GitHub Project URL, max batch size up to 20) are managed
@@ -179,15 +214,17 @@ on the **Projects** page; the GitHub Project field names are edited in **Setting
 
 ## Upgrading from v0.1 (database migration)
 
-The first start of this version migrates `instance\factory.db` from schema version 1 to 2:
+The first start of this version migrates `instance\factory.db` to the latest schema version (3):
+version 1 → 2 adds the Evidence Check tables (Slice 6), and 2 → 3 adds the append-only `approval_decisions` table
+(Slice 7).
 
 - Before changing anything, the Factory copies the database with SQLite's online backup API to
-  `instance\backups\factory.v1.<UTC timestamp>.db`. Backups are never deleted automatically.
-- The migration only adds tables and columns; v0.1 projects, issue snapshots, proposals and executions are
-  kept unchanged, and old proposals keep showing their original data.
+  `instance\backups\factory.v<old version>.<UTC timestamp>.db`. Backups are never deleted automatically.
+- The migration only adds tables and columns; existing projects, issue snapshots, proposals, Evidence Checks and
+  executions are kept unchanged, and old proposals keep showing their original data.
 - It is idempotent: if it is interrupted, the next start completes it.
-- Older Factory versions refuse a newer database instead of changing it. To go back to v0.1, stop the server
-  and copy the backup over `instance\factory.db`.
+- Older Factory versions refuse a newer database instead of changing it. To go back, stop the server and copy
+  the backup over `instance\factory.db`.
 
 ## Tests
 
@@ -277,17 +314,18 @@ A modular monolith with ports and adapters. Providers are interchangeable behind
 
 ```
 app/
-  ports/        Interfaces: GitHubReader (+ future GitHubWriter), LLMProvider, CodingAgentRunner (v0.3)
+  ports/        Interfaces: GitHubReader (+ EvidenceReader, ApprovalReader; future GitHubWriter), LLMProvider,
+                CodingAgentRunner (v0.3)
   adapters/     github_rest.py (read-only REST, search pacing), github_graphql.py (allowlisted read-only
                 GraphQL), ollama.py (local LLM), tls.py (Windows certificate store)
   prompts/      issue_analysis.py (v1.1) and evidence_assessment.py (v1): versioned prompts, untrusted-content
                 fencing, JSON schemas
-  schemas/      Pydantic models: issues, projects, analysis output, Evidence Checks, Project status
+  schemas/      Pydantic models: issues, projects, analysis output, Evidence Checks, Project status, approvals
   services/     analysis, evidence_retrieval (deterministic search and ranking), evidence_check_service
-                (assessment), evidence (validation), project_status_service, execution, scheduler + worker,
-                issues, projects, health
-  db/           SQLAlchemy 2 + SQLite repositories: projects, issue snapshots, proposals, runs, Evidence Checks;
-                migrations.py (schema versions and backups)
+                (assessment), evidence (validation), approval (command parsing and verification rules) and
+                approval_service, project_status_service, execution, scheduler + worker, issues, projects, health
+  db/           SQLAlchemy 2 + SQLite repositories: projects, issue snapshots, proposals, runs, Evidence Checks,
+                approval decisions; migrations.py (schema versions and backups)
   domain/       run states and transitions, typed errors with user guidance
   routes/       Flask blueprints: dashboard, projects, issues, executions, settings, JSON polling API
   templates/    Jinja templates (English only), static/ CSS and JS (no inline scripts, strict CSP)
@@ -302,10 +340,13 @@ Key design points:
 - **Candidates, never conclusions**: the model only sees local candidate IDs, and the deterministic validation
   can only remove or downgrade its relations. No label says "duplicate" or "resolved" without "possible".
 - **Independent statuses**: run state (execution), analysis status (current or superseded), Evidence Check
-  status (complete, partial, failed or skipped) and approval status (always *pending*).
+  status (complete, partial, failed or skipped) and approval state (*Pending approval*, *Approved*, *Changes
+  requested*, *Rejected*, *Superseded* or *Stale*, derived from the verified decision log; the stored
+  `approval_status` column stays *pending*).
 - **Traceability**: each proposal stores the issue snapshot it analyzed, the model, the prompt version, the
   raw model output and a content hash. Each Evidence Check stores its search terms, queries, every retrieved
-  candidate, the raw assessment and the validation flags; SQLite triggers make it immutable.
+  candidate, the raw assessment and the validation flags; SQLite triggers make it immutable. Each verified
+  approval command stores the actor, comment ID and URL, times, result and reason in an append-only log.
 - **Background work**: one worker thread processes a bounded FIFO queue. Model calls never run inside a web
   request. GitHub searches are paced, cached briefly and retried once after a rate limit.
 
@@ -313,8 +354,8 @@ Key design points:
 
 | Next capability | Where it plugs in |
 |---|---|
-| v0.2 human approval gate | `approval_status` on proposals plus the content hash. A gate must verify the GitHub actor and the exact proposal version. The read-only Project reader already shows *Approval Type* and *Approval Decision*; a `GitHubWriter` port would add idempotent proposal comments |
-| v0.3 automated development | `CodingAgentRunner` port (for example GitHub Copilot CLI in an isolated worktree), triggered only for approved, hash-matched proposals |
+| v0.2 human approval gate | Implemented read-only in Slice 7 (`ApprovalService`, `approval_decisions`). Publishing proposal comments and updating Project fields need a `GitHubWriter` port and a separate bot identity first (`docs/TECH_DEBT.md` TD-09 to TD-11) |
+| v0.3 automated development | `CodingAgentRunner` port (for example GitHub Copilot CLI in an isolated worktree), triggered only for proposals whose approval state is *Approved* (the disabled **Start Approved Development** button is the hook) |
 | Other LLM providers | Implement `LLMProvider` (`complete_json`, `check_health`) and wire it in `app/container.py` |
 | Other code hosts / GitHub CLI | Implement `GitHubReader` (including the evidence methods) and wire it in `app/container.py` |
 | Better duplicate retrieval | Add a source in `EvidenceRetriever` (for example local embeddings); ranking, assessment and validation stay unchanged |
@@ -333,6 +374,8 @@ Key design points:
 | `model ... is not installed` | `ollama pull llama3.2` |
 | Analysis or assessment timed out | Raise `OLLAMA_TIMEOUT_SECONDS`; the first call loads the model and is slower |
 | Runs marked *Interrupted* | The server stopped while they were queued or running; analyze the issue again |
+| A `/approve` comment is listed under *Ignored commands* | Read the reason: post a **new** comment (edited comments never count), use the hash of the current proposal, and comment with the `FACTORY_APPROVER_LOGIN` account |
+| Approval shows *Stale* | The Issue was edited or closed after the analysis. Analyze it again and approve the new hash |
 | `Configuration error: FACTORY_HOST must be a loopback address` | Use `127.0.0.1` or `localhost` |
 | Start from a clean state | Stop the server and delete `instance\factory.db` (projects are re-seeded from `projects.json`) |
 
@@ -353,6 +396,10 @@ Logs: the console, plus JSON lines in `instance\logs\factory.log` (rotated). Tok
   the Factory has no actions to trigger. When injected instructions are detected, a candidate cannot keep a
   strong relation and a proposal cannot be *ready for human review*; all outputs are validated and labeled as
   proposals and candidates.
+- Approvals come only from Issue comments whose author is `FACTORY_APPROVER_LOGIN` with a `User` account, as
+  reported by the GitHub API. Edited comments, other accounts, bots, unknown or superseded hashes and changed or
+  closed Issues are ignored (fail closed). The Factory never writes comments, so it cannot approve its own
+  proposals.
 
 ## Known limitations
 
@@ -376,13 +423,14 @@ Logs: the console, plus JSON lines in `instance\logs\factory.log` (rotated). Tok
 - Numbers written as words ("ten obstacles") are not detected by the number check.
 - The analysis queue is in memory. Runs queued at shutdown become *Interrupted* (never silently lost).
 - One Factory process per database. Projects can be added and edited, but not deleted, from the UI.
-- Approvals, comments, Project updates, development and deployment are intentionally not implemented.
+- Proposal comments, Project updates, development and deployment are intentionally not implemented. Approval
+  checks run inside the web request (one Issue, or at most 20 Issues within about a minute for the batch).
 
 ## Roadmap
 
-1. **v0.2** (in progress): ~~read-only Evidence Check and GitHub Project status~~ (Slice 6), then the approval
-   gate (authenticated actor + exact proposal version) and an optional proposal comment on the Issue through
-   `GitHubWriter`.
+1. **v0.2** (in progress): ~~read-only Evidence Check and GitHub Project status~~ (Slice 6), ~~read-only approval
+   gate (verified actor + exact proposal version)~~ (Slice 7), then an optional proposal comment on the Issue
+   through `GitHubWriter`.
 2. **v0.3**: coding agent (`CodingAgentRunner`, for example GitHub Copilot CLI) in an isolated worktree for
    approved proposals, with PR creation left to human review.
 3. Persistent queue, better duplicate retrieval, prompt versions measured with the regression harness, and

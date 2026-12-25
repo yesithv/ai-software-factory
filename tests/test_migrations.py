@@ -11,11 +11,13 @@ from sqlalchemy.exc import DatabaseError
 
 from app import create_app
 from app.config import Settings
+from app.db.approvals import SqlApprovalStore
 from app.db.database import SCHEMA_VERSION, Database
 from app.db.evidence import SqlEvidenceStore
-from app.db.migrations import migrate_1_to_2
+from app.db.migrations import migrate_1_to_2, migrate_2_to_3
 from app.db.projects import SqlProjectRepository
 from app.db.proposals import SqlProposalStore
+from app.schemas.approval import ApprovalDecision
 from app.schemas.evidence import EvidenceCandidate, EvidenceCheck
 from tests.conftest import FakeGitHubReader, FakeLLMProvider, make_issue
 
@@ -68,11 +70,11 @@ def test_fixture_is_a_v01_database():
 def test_migration_preserves_every_v01_row_and_backs_up_first(migrated):
     path, db, before, backup = migrated
     after = snapshot(path)
-    assert before["version"] == 1 and after["version"] == SCHEMA_VERSION == 2
+    assert before["version"] == 1 and after["version"] == SCHEMA_VERSION == 3
     assert after["counts"] == before["counts"] == {"projects": 2, "issue_snapshots": 3, "proposals": 3, "runs": 5}
     assert after["proposals"] == before["proposals"]  # payloads byte-for-byte identical
     assert after["runs"] == before["runs"] and after["snapshots"] == before["snapshots"]
-    assert {"evidence_checks", "evidence_candidates"} <= after["tables"]
+    assert {"evidence_checks", "evidence_candidates", "approval_decisions"} <= after["tables"]
     assert backup is not None and backup.parent == path.parent / "backups" and backup.name.startswith("factory.v1.")
     copy = snapshot(backup)
     assert copy["version"] == 1 and copy["counts"] == before["counts"] and copy["proposals"] == before["proposals"]
@@ -172,3 +174,56 @@ def test_evidence_checks_are_immutable_and_a_rerun_adds_a_record(migrated):
             with db.engine.begin() as connection:
                 connection.exec_driver_sql(statement)
     assert store.get("run-for-win", first.id).status == "complete"
+
+
+# ---------------------------------------------------------------- v2 -> v3 (Slice 7, approval decisions)
+
+
+def v02_database(folder: Path) -> Path:
+    """A schema version 2 database (as Slice 6 left it) with an Evidence Check record."""
+    path = v01_database(folder)
+    db = Database(f"sqlite:///{path.as_posix()}")
+    with db.engine.begin() as connection:
+        migrate_1_to_2(connection)
+        connection.exec_driver_sql("PRAGMA user_version = 2")
+    SqlEvidenceStore(db).save("run-for-win", evidence_check())
+    db.dispose()
+    return path
+
+
+def test_migration_2_to_3_backs_up_first_and_keeps_every_row(tmp_path):
+    path = v02_database(tmp_path)
+    before = snapshot(path)
+    evidence_before = _rows(path, "evidence_checks")
+    db = Database(f"sqlite:///{path.as_posix()}")
+    backup = db.init_schema()
+    after = snapshot(path)
+    assert (before["version"], after["version"]) == (2, 3) and "approval_decisions" not in before["tables"]
+    assert "approval_decisions" in after["tables"]
+    for key in ("counts", "proposals", "runs", "snapshots"):
+        assert after[key] == before[key], key
+    assert _rows(path, "evidence_checks") == evidence_before
+    assert backup is not None and backup.name.startswith("factory.v2.") and snapshot(backup)["version"] == 2
+    assert "approval_decisions" not in snapshot(backup)["tables"]
+
+    assert db.init_schema() is None  # idempotent: nothing left to migrate, no second backup
+    with db.engine.begin() as connection:
+        migrate_2_to_3(connection)  # re-running the step changes nothing
+    assert len(list((path.parent / "backups").iterdir())) == 1
+    SqlApprovalStore(db).add("run-for-win", [ApprovalDecision(
+        issue_number=84, approval_hash="abc123def456", decision="approved", actor_login="yesithv", comment_id=1,
+        comment_url="https://github.com/x/y/issues/84#issuecomment-1", comment_created_at=NOW, verified_at=NOW,
+        result="ignored", reason="unknown_hash")])
+    for statement in ("UPDATE approval_decisions SET result = 'accepted'", "DELETE FROM approval_decisions"):
+        with pytest.raises(DatabaseError, match="immutable"):
+            with db.engine.begin() as connection:
+                connection.exec_driver_sql(statement)
+    db.dispose()
+
+
+def _rows(path: Path, table: str) -> list:
+    connection = sqlite3.connect(path)
+    try:
+        return connection.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()
+    finally:
+        connection.close()

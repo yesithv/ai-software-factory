@@ -82,3 +82,11 @@ def test_evidence_settings_have_documented_defaults_and_bounds():
         load_settings({"GITHUB_SEARCH_MAX_PER_MINUTE": "31"})
     with pytest.raises(ConfigError, match="EVIDENCE_MAX_CANDIDATES cannot be larger"):
         load_settings({"EVIDENCE_MAX_RETRIEVED": "5", "EVIDENCE_MAX_CANDIDATES": "8"})
+
+
+def test_approver_login_defaults_to_the_owner_and_must_be_a_github_user_name():
+    assert load_settings({}).approver_login == "yesithv"
+    assert load_settings({"FACTORY_APPROVER_LOGIN": "@Other-User"}).approver_login == "Other-User"
+    for invalid in ("two words", "bot[bot]", "-dash", "a" * 40):
+        with pytest.raises(ConfigError, match="FACTORY_APPROVER_LOGIN"):
+            load_settings({"FACTORY_APPROVER_LOGIN": invalid})

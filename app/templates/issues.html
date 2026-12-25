@@ -10,7 +10,7 @@
   </div>
   {% if project %}
   <div class="page-actions">
-    <a class="btn btn-secondary" href="{{ url_for('issues.index', refresh=1, q=view.query or None, label=view.label or None, analysis=analysis_key or None) }}">{{ ui.icon("refresh") }}<span>Refresh</span></a>
+    <a class="btn btn-secondary" href="{{ url_for('issues.index', refresh=1, q=view.query or None, label=view.label or None, analysis=analysis_key or None, evidence=evidence_key or None, approval=approval_key or None) }}">{{ ui.icon("refresh") }}<span>Refresh</span></a>
   </div>
   {% endif %}
 </div>
@@ -44,9 +44,15 @@
       {% for key, text in evidence_filters.items() %}<option value="{{ key }}"{% if key == evidence_key %} selected{% endif %}>{{ text }}</option>{% endfor %}
     </select>
   </div>
+  <div class="field">
+    <label for="approval">Approval</label>
+    <select id="approval" name="approval">
+      {% for key, text in approval_filters.items() %}<option value="{{ key }}"{% if key == approval_key %} selected{% endif %}>{{ text }}</option>{% endfor %}
+    </select>
+  </div>
   <div class="field field-actions">
     <button class="btn btn-primary" type="submit">{{ ui.icon("search") }}<span>Apply filters</span></button>
-    {% if view.query or view.label or analysis_key or evidence_key %}<a class="btn btn-ghost" href="{{ url_for('issues.index') }}">Clear</a>{% endif %}
+    {% if view.query or view.label or analysis_key or evidence_key or approval_key %}<a class="btn btn-ghost" href="{{ url_for('issues.index') }}">Clear</a>{% endif %}
   </div>
 </form>
 
@@ -65,7 +71,7 @@
 {% if not rows %}
   {% if view.total == 0 %}
     {% call ui.empty_state("No open issues", "This repository has no open issues right now.") %}{% endcall %}
-  {% elif analysis_key == "pending" and not view.query and not view.label and not evidence_key %}
+  {% elif analysis_key == "pending" and not view.query and not view.label and not evidence_key and not approval_key %}
     {% call ui.empty_state("Every open issue is analyzed", "All open issues have an up-to-date AI proposal or an analysis in progress.") %}
       <p><a class="btn btn-secondary" href="{{ url_for('issues.index') }}">Show all issues</a></p>
     {% endcall %}
@@ -126,7 +132,9 @@
             {% elif not proposal %}<span class="muted">Not analyzed</span>
             {% else %}<div>
               {% if row.outdated %}{{ ui.badge("Outdated", "warning", "The issue changed after the last analysis.") }}
-              {% else %}<a href="{{ url_for('issues.detail', number=issue.number, _anchor='analysis') }}">{{ ui.badge(proposal.recommendation_label, "ai", "AI proposal, pending approval") }}</a>{% endif %}
+              {% else %}<a href="{{ url_for('issues.detail', number=issue.number, _anchor='analysis') }}">{{ ui.badge(proposal.recommendation_label, "ai", "AI proposal") }}</a>{% endif %}
+              {%- set approval = approvals.get(issue.number) %}
+              {%- if approval and not row.outdated %} <a href="{{ url_for('issues.detail', number=issue.number, _anchor='approval') }}">{{ ui.badge(approval.label, approval.tone, "Approval state verified from GitHub comments") }}</a>{% endif %}
               <span class="muted small cell-sub" title="{{ proposal.created_at|utc }}">Analyzed {{ proposal.created_at|reltime }}</span>
             </div>{% endif %}
           </td>

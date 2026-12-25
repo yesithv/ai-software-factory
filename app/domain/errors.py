@@ -83,6 +83,11 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
         "Invalid input",
         "Correct the highlighted values and try again.",
     ),
+    "APPROVAL_COMMENTS_INCOMPLETE": ErrorInfo(
+        "Approvals could not be verified",
+        "Nothing was recorded, so the proposal stays Not approved. Continue the discussion in a new Issue and "
+        "analyze that one.",
+    ),
     "INTERNAL_ERROR": ErrorInfo(
         "Unexpected error",
         "Something went wrong inside the Factory. Check instance/logs/factory.log for details.",

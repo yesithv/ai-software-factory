@@ -1,7 +1,8 @@
 """Proposal storage in SQLite.
 
 Saving a proposal marks the previous current proposal of the same issue as superseded and stores the
-exact issue snapshot the analysis was based on. Approval status is never changed here (always pending).
+exact issue snapshot the analysis was based on. The stored approval status is never changed here (always
+pending); verified approval decisions live in the append-only `approval_decisions` log.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from sqlalchemy import select, update
 
 from ..logging_setup import get_logger
 from ..schemas.analysis import AnalysisProposal
+from ..schemas.approval import ProposalRef, compute_approval_hash
 from ..schemas.issue import IssueSnapshot
 from .database import Database
 from .models import IssueSnapshotRow, ProjectRow, ProposalRow
@@ -134,6 +136,37 @@ class SqlProposalStore:
     def raw_output(self, proposal_id: str) -> str | None:
         with self._db.session() as session:
             return session.scalar(select(ProposalRow.raw_output).where(ProposalRow.id == proposal_id))
+
+    def approval_refs(self, project_slug: str, issue_number: int | None = None, *,
+                      current_only: bool = False) -> list[ProposalRef]:
+        """Each readable proposal with its approval hash, computed from stored data (payloads are not changed).
+        Unreadable proposals are left out, so they can never be approved."""
+        query = (
+            select(ProposalRow, IssueSnapshotRow.title, IssueSnapshotRow.body)
+            .join(ProjectRow, ProjectRow.id == ProposalRow.project_id)
+            .outerjoin(IssueSnapshotRow, IssueSnapshotRow.id == ProposalRow.snapshot_id)
+            .where(ProjectRow.slug == project_slug)
+        )
+        if issue_number is not None:
+            query = query.where(ProposalRow.issue_number == issue_number)
+        if current_only:
+            query = query.where(ProposalRow.analysis_status == "current")
+        refs = []
+        with self._db.session() as session:
+            for row, title, body in session.execute(query).all():
+                proposal = _to_proposal(row)
+                if proposal is None:
+                    continue
+                version = row.content_hash or proposal.compute_content_hash()
+                approval_hash = compute_approval_hash(
+                    repository=proposal.repository, issue_number=row.issue_number, proposal_id=row.id,
+                    proposal_version=version, prompt_version=row.prompt_version,
+                    issue_title=title if title is not None else proposal.issue_title, issue_body=body,
+                )
+                refs.append(ProposalRef(proposal_id=row.id, issue_number=row.issue_number, approval_hash=approval_hash,
+                                        proposal_version=version, issue_body_hash=row.issue_body_hash,
+                                        created_at=row.created_at, is_current=row.analysis_status == "current"))
+        return refs
 
     @staticmethod
     def _for_project(project_slug: str):

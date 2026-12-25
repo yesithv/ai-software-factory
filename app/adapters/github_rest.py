@@ -14,6 +14,7 @@ import httpx
 
 from ..domain.errors import GitHubError, ReadOnlyViolation
 from ..logging_setup import get_logger
+from ..schemas.approval import IssueComment
 from ..schemas.evidence import GitHubItem, SearchResult, TimelineLinks
 from ..schemas.issue import GitHubStatus, IssueListResult, IssueSnapshot, RateLimitInfo, RepositoryInfo
 from ..schemas.project import validate_repository
@@ -31,6 +32,8 @@ SEARCH_PER_MINUTE_TOKEN = 25
 # A rate-limited evidence request is retried once, and only if GitHub asks to wait at most this long.
 MAX_RATE_LIMIT_WAIT_S = 65.0
 MAX_TIMELINE_PAGES = 3
+# Approval checks read every comment of an Issue; with more than this many pages they fail closed.
+MAX_COMMENT_PAGES = 10
 COMMIT_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 
 
@@ -157,6 +160,31 @@ def pull_to_item(repository: str, raw: dict[str, Any]) -> GitHubItem:
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise GitHubError("GitHub returned a pull request in an unexpected format.",
+                          code="GITHUB_UNAVAILABLE") from exc
+
+
+def comment_from_raw(raw: dict[str, Any]) -> IssueComment:
+    """An Issue comment from the REST API. Malformed comments raise, so an approval check never skips one."""
+    try:
+        if not isinstance(raw, dict):
+            raise TypeError("not an object")
+        user = raw.get("user")
+        user = user if isinstance(user, dict) else {}
+        created_at = _parse_dt(raw["created_at"])
+        updated_at = _parse_dt(raw["updated_at"])
+        if created_at is None or updated_at is None:
+            raise ValueError("missing timestamps")
+        return IssueComment(
+            id=int(raw["id"]),
+            author_login=user.get("login") or None,
+            author_type=user.get("type") or None,
+            body=str(raw.get("body") or ""),
+            created_at=created_at,
+            updated_at=updated_at,
+            url=str(raw.get("html_url") or ""),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise GitHubError("GitHub returned an Issue comment in an unexpected format.",
                           code="GITHUB_UNAVAILABLE") from exc
 
 
@@ -404,6 +432,23 @@ class GitHubRestReader:
         self._validate_number(number)
         response = self._get_evidence(f"/repos/{repository}/issues/{number}", repository=repository, issue=number)
         return issue_to_item(repository, self._json(response, dict))
+
+    # ------------------------------------------------------------------ approval gate (read-only)
+
+    def list_issue_comments(self, repository: str, number: int) -> list[IssueComment]:
+        """Every comment of an Issue, oldest first. Fails closed if there are more than the Factory reads."""
+        repository = self._validate_repository(repository)
+        self._validate_number(number)
+        comments: list[IssueComment] = []
+        for page in range(1, MAX_COMMENT_PAGES + 1):
+            response = self._get(f"/repos/{repository}/issues/{number}/comments",
+                                 params={"per_page": 100, "page": page}, repository=repository, issue=number)
+            comments += [comment_from_raw(raw) for raw in self._json(response, list)]
+            if 'rel="next"' not in response.headers.get("link", ""):
+                return comments
+        raise GitHubError(
+            f"Issue #{number} has more comments than the Factory reads ({MAX_COMMENT_PAGES * 100}), so a later "
+            "decision could be missed.", code="APPROVAL_COMMENTS_INCOMPLETE")
 
     # ------------------------------------------------------------------ internals
 

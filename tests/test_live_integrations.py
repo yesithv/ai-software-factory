@@ -1,8 +1,8 @@
 """Opt-in checks against the real GitHub REST API and the local Ollama (``pytest -m live``).
 
 They use the application's .env configuration and only read: the first registered project's open issues are
-listed and one is fetched again, the Evidence Check searches GitHub and reads one timeline, and Ollama answers
-one tiny structured-output request.
+listed and one is fetched again, the Evidence Check searches GitHub and reads one timeline, the Approval Gate
+reads one Issue's comments, and Ollama answers one tiny structured-output request.
 """
 
 from __future__ import annotations
@@ -81,6 +81,19 @@ def test_evidence_retrieval_searches_and_reads_the_timeline_read_only(settings, 
     for candidate in result.candidates:
         assert candidate.number != issues[0].number
         assert candidate.url.lower().startswith(f"https://github.com/{project.repository.lower()}/")
+
+
+def test_approval_gate_reads_issue_comments_read_only(settings, github):
+    repository = load_projects_file(settings.projects_file)[0].repository
+    issues = github.list_open_issues(repository).issues
+    if not issues:
+        pytest.skip(f"{repository} has no open issues to check.")
+    issue = max(issues, key=lambda item: item.comments)
+    comments = github.list_issue_comments(repository, issue.number)
+    assert len(comments) == issue.comments
+    for comment in comments:
+        assert comment.url.lower().startswith(f"https://github.com/{repository.lower()}/issues/{issue.number}#")
+        assert comment.updated_at >= comment.created_at
 
 
 def test_github_graphql_reads_closing_references_and_project_status(settings):

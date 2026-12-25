@@ -195,11 +195,30 @@
     schedule();
   }
 
+  // Copy buttons for approval commands (shown only when the browser allows writing to the clipboard).
+  function setupCopyButtons() {
+    if (!navigator.clipboard || !window.isSecureContext) return;
+    document.querySelectorAll("button[data-copy]").forEach(function (button) {
+      var label = button.textContent;
+      button.hidden = false;
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(button.dataset.copy).then(function () {
+          button.textContent = "Copied";
+        }, function () {
+          button.textContent = "Copy failed";
+        }).then(function () {
+          window.setTimeout(function () { button.textContent = label; }, 2000);
+        });
+      });
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     setupMenu();
     setupProjectSwitcher();
     setupBatchSelection();
     setupSubmitGuards();
     setupRunPolling();
+    setupCopyButtons();
   });
 })();

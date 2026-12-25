@@ -11,6 +11,7 @@ from .adapters.github_rest import GitHubRestReader
 from .adapters.ollama import OllamaProvider
 from .adapters.tls import build_ssl_context
 from .config import Settings
+from .db.approvals import SqlApprovalStore
 from .db.database import Database
 from .db.evidence import SqlEvidenceStore
 from .db.projects import SqlProjectRepository
@@ -20,6 +21,7 @@ from .logging_setup import get_logger
 from .ports.github import GitHubReader
 from .ports.llm import LLMProvider
 from .services.analysis_service import AnalysisService
+from .services.approval_service import ApprovalService
 from .services.evidence_check_service import EvidenceCheckService
 from .services.evidence_retrieval import EvidenceLimits, EvidenceRetriever
 from .services.execution_service import ExecutionService
@@ -51,6 +53,7 @@ class Services:
     project_status: ProjectStatusService
     evidence_store: SqlEvidenceStore
     evidence: EvidenceCheckService
+    approvals: ApprovalService
     graphql: ProjectReader | None = None
 
     def close(self) -> None:
@@ -131,6 +134,7 @@ def build_services(
         project_status=ProjectStatusService(github, graphql),
         evidence_store=evidence_store,
         evidence=evidence,
+        approvals=ApprovalService(github, proposals, SqlApprovalStore(db), approver=settings.approver_login),
         graphql=graphql,
     )
 

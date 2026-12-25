@@ -106,6 +106,28 @@
   </a>
 </section>
 
+<section class="card approvals-summary" aria-labelledby="approvals-heading">
+  <div class="card-header">
+    <h2 id="approvals-heading">Approvals</h2>
+    <span class="muted small">Verified from @{{ approver }}'s comments on GitHub (read-only)</span>
+  </div>
+  <div class="approval-stats">
+    <a class="stat stat-link" href="{{ url_for('issues.index', approval='approved') }}">
+      <span class="stat-value">{{ stats.approved_waiting if stats else "—" }}</span><span class="stat-label">Approved proposals waiting for development</span>
+    </a>
+    <a class="stat stat-link" href="{{ url_for('issues.index', approval='pending') }}">
+      <span class="stat-value">{{ stats.pending_approval if stats else "—" }}</span><span class="stat-label">Proposals pending approval</span>
+    </a>
+  </div>
+  {% if stats and stats.approved_waiting %}<p class="small">Development of approved proposals is coming later. Update the Project board manually (automation coming later).</p>{% endif %}
+  <form method="post" action="{{ url_for('issues.check_approvals_batch') }}" class="card-actions" data-disable-on-submit>
+    {{ ui.csrf_field() }}
+    <input type="hidden" name="next" value="{{ url_for('dashboard.index') }}">
+    <button class="btn btn-secondary" type="submit" data-busy-text="Reading comments from GitHub…"{% if not stats or not stats.proposals_to_review %} disabled{% endif %}>{{ ui.icon("refresh") }}<span>Check approvals</span></button>
+    <span class="muted small">{% if stats and stats.proposals_to_review %}Reads the comments of the {{ stats.proposals_to_review }} open Issue{{ "" if stats.proposals_to_review == 1 else "s" }} with an up-to-date AI proposal. Nothing is written to GitHub.{% else %}No open Issue has an up-to-date AI proposal to check yet.{% endif %}</span>
+  </form>
+</section>
+
 <div class="grid grid-2">
   <section class="card">
     <div class="card-header">
@@ -157,7 +179,7 @@
     <li class="pipeline-step is-available"><span class="step-title">GitHub Issue</span><span class="step-text">Read from GitHub (read-only)</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step is-available"><span class="step-title">AI analysis</span><span class="step-text">Local LLM proposal, run in the background</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step is-available"><span class="step-title">Evidence check</span><span class="step-text">Possible duplicates, resolved work and GitHub links (read-only)</span>{{ ui.badge("Available", "success") }}</li>
-    <li class="pipeline-step"><span class="step-title">Human approval</span><span class="step-text">Approvals remain in GitHub</span>{{ ui.badge("In GitHub", "info") }}</li>
+    <li class="pipeline-step is-available"><span class="step-title">Human approval</span><span class="step-text">Your Issue comment, verified by the Factory (read-only)</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step"><span class="step-title">Automated development</span><span class="step-text">Coding agent in an isolated checkout</span>{{ ui.badge("Coming later", "neutral") }}</li>
     <li class="pipeline-step"><span class="step-title">PR review</span><span class="step-text">Reviewed and merged by a human</span>{{ ui.badge("In GitHub", "info") }}</li>
     <li class="pipeline-step"><span class="step-title">Deployment</span><span class="step-text">Existing GitHub Actions</span>{{ ui.badge("In GitHub", "info") }}</li>

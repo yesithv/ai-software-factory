@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlparse
@@ -15,7 +16,9 @@ from urllib.parse import urlparse
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 DEFAULT_OLLAMA_MODEL = "llama3.2:latest"
+DEFAULT_APPROVER_LOGIN = "yesithv"
 HARD_MAX_BATCH_SIZE = 20
+GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
 
 
 class ConfigError(ValueError):
@@ -102,6 +105,9 @@ class Settings:
     ollama_num_ctx: int = 8192
     llm_max_attempts: int = 2
 
+    # The only GitHub account whose Issue comments can approve, request changes on or reject a proposal.
+    approver_login: str = DEFAULT_APPROVER_LOGIN
+
     queue_capacity: int = 50
     start_worker: bool = True
     testing: bool = False
@@ -139,6 +145,8 @@ class Settings:
             raise ConfigError(f"FACTORY_CA_BUNDLE points to a file that does not exist: {self.ca_bundle}.")
         if self.evidence_max_candidates > self.evidence_max_retrieved:
             raise ConfigError("EVIDENCE_MAX_CANDIDATES cannot be larger than EVIDENCE_MAX_RETRIEVED.")
+        if not GITHUB_LOGIN_RE.match(self.approver_login or ""):
+            raise ConfigError(f"FACTORY_APPROVER_LOGIN must be a GitHub user name; got {self.approver_login!r}.")
         return self
 
 
@@ -174,6 +182,7 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         ollama_allow_remote=_env_bool(env, "OLLAMA_ALLOW_REMOTE", False),
         ollama_num_ctx=_env_int(env, "OLLAMA_NUM_CTX", 8192, 2048, 131072),
         llm_max_attempts=_env_int(env, "LLM_MAX_ATTEMPTS", 2, 1, 5),
+        approver_login=(_env_str(env, "FACTORY_APPROVER_LOGIN", DEFAULT_APPROVER_LOGIN) or "").lstrip("@"),
         queue_capacity=_env_int(env, "FACTORY_QUEUE_CAPACITY", 50, 1, 500),
     )
     return settings.validate()

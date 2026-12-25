@@ -17,7 +17,7 @@ from sqlalchemy import inspect
 from sqlalchemy.engine import Connection
 
 from ..logging_setup import get_logger
-from .models import EvidenceCandidateRow, EvidenceCheckRow
+from .models import ApprovalDecisionRow, EvidenceCandidateRow, EvidenceCheckRow, immutability_triggers
 
 log = get_logger("db.migrations")
 
@@ -46,7 +46,17 @@ def migrate_1_to_2(connection: Connection) -> None:
             index.create(connection, checkfirst=True)
 
 
-MIGRATIONS: dict[int, Callable[[Connection], None]] = {2: migrate_1_to_2}
+def migrate_2_to_3(connection: Connection) -> None:
+    """Slice 7: the append-only approval decision log."""
+    table = ApprovalDecisionRow.__table__
+    table.create(connection, checkfirst=True)
+    for index in table.indexes:
+        index.create(connection, checkfirst=True)
+    for trigger in immutability_triggers(table.name):
+        connection.execute(trigger)
+
+
+MIGRATIONS: dict[int, Callable[[Connection], None]] = {2: migrate_1_to_2, 3: migrate_2_to_3}
 LATEST_VERSION = max(MIGRATIONS)
 
 

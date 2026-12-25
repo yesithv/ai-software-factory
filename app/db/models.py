@@ -7,13 +7,17 @@
 - runs: execution history. `state` follows app.domain.states; at most one active run per issue and kind.
 - evidence_checks / evidence_candidates: immutable Evidence Check records (a re-run inserts a new record);
   SQLite triggers reject any UPDATE or DELETE.
+- approval_decisions: append-only log of the approval commands the Factory verified in Issue comments (Slice 7).
+  The latest record per comment counts; the proposals' `approval_status` column stays "pending" and the verified
+  state is derived from this log. SQLite triggers reject any UPDATE or DELETE.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import DDL, JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, event, text
+from sqlalchemy import (DDL, JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text,
+                        event, text)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
 
@@ -219,10 +223,33 @@ class EvidenceCandidateRow(Base):
     retrieved_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
-IMMUTABLE_TABLES = ("evidence_checks", "evidence_candidates")
+class ApprovalDecisionRow(Base):
+    __tablename__ = "approval_decisions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    issue_number: Mapped[int] = mapped_column(Integer)
+    proposal_id: Mapped[str | None] = mapped_column(ForeignKey("proposals.id"), nullable=True)
+    proposal_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    approval_hash: Mapped[str] = mapped_column(String(64))
+    decision: Mapped[str] = mapped_column(String(20))
+    note: Mapped[str] = mapped_column(Text, default="")
+    actor_login: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    actor_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    comment_id: Mapped[int] = mapped_column(BigInteger)
+    comment_url: Mapped[str] = mapped_column(String(300))
+    comment_created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    verified_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    result: Mapped[str] = mapped_column(String(10))
+    reason: Mapped[str | None] = mapped_column(String(30), nullable=True)
+
+    __table_args__ = (Index("ix_approval_decisions_comment", "project_id", "issue_number", "comment_id"),)
 
 
-def _immutability_triggers(table: str) -> list[DDL]:
+IMMUTABLE_TABLES = ("evidence_checks", "evidence_candidates", "approval_decisions")
+
+
+def immutability_triggers(table: str) -> list[DDL]:
     return [
         DDL(f"CREATE TRIGGER IF NOT EXISTS {table}_no_{action.lower()} BEFORE {action} ON {table} "
             f"BEGIN SELECT RAISE(ABORT, '{table} records are immutable'); END")
@@ -230,6 +257,6 @@ def _immutability_triggers(table: str) -> list[DDL]:
     ]
 
 
-for _table in (EvidenceCheckRow.__table__, EvidenceCandidateRow.__table__):
-    for _ddl in _immutability_triggers(_table.name):
+for _table in (EvidenceCheckRow.__table__, EvidenceCandidateRow.__table__, ApprovalDecisionRow.__table__):
+    for _ddl in immutability_triggers(_table.name):
         event.listen(_table, "after_create", _ddl)
