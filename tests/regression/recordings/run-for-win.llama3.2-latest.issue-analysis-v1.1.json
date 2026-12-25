@@ -1,0 +1,261 @@
+{
+  "suite": "run-for-win",
+  "model": "llama3.2:latest",
+  "prompt_version": "issue-analysis/v1.1",
+  "source": "Recorded by tests/test_prompt_regression.py, one scenario per cold Ollama prompt cache.",
+  "issues": {
+    "76": {
+      "recorded_at": "2026-12-25T16:40:47Z",
+      "known_failures": {},
+      "output": {
+        "classification": "bug",
+        "summary": "Some icons are not loading in the app, specifically on Android, while loading on web and not tested on iPhone yet.",
+        "observed_facts": [
+          {
+            "statement": "Some icons are not loading in the app",
+            "source_quote": "AL probar la app en Android hay algunos íconos que no están cargando"
+          },
+          {
+            "statement": "Icons are loading on web",
+            "source_quote": "En la web si cargan todos los iconos"
+          },
+          {
+            "statement": "Icon of creating new character is not loading",
+            "source_quote": "tambien en la tienda hay otro icono que no está cargando"
+          }
+        ],
+        "constraints": [
+          {
+            "quote": "AL probar la app en Android",
+            "meaning": "only on Android"
+          },
+          {
+            "quote": "tambien en la tienda",
+            "meaning": "also in the store"
+          }
+        ],
+        "missing_information": [
+          "iPhone testing results",
+          "web app testing results for other icons",
+          "store app testing results for other icon"
+        ],
+        "suggested_acceptance_criteria": [
+          "Icon loads on Android",
+          "Icon loads in web app",
+          "Icon loads in store app",
+          "Icon of creating new character loads on Android",
+          "Icon of creating new character loads in web app",
+          "Icon of creating new character loads in store app"
+        ],
+        "questions": [
+          "What is the expected behavior for icons on iPhone?",
+          "Are there any other icons that are not loading on web app?",
+          "Are there any other icons that are not loading in store app?"
+        ],
+        "assumptions": [
+          "Assuming the issue is specific to Android and not a general problem with the app"
+        ],
+        "confidence": "low",
+        "confidence_note": "Lack of information about iPhone testing results and web app testing results for other icons",
+        "recommendation": "needs_clarification",
+        "recommendation_rationale": "More information is needed to confirm the issue and determine the expected behavior for icons on iPhone and other platforms."
+      }
+    },
+    "81": {
+      "recorded_at": "2026-12-25T16:41:34Z",
+      "known_failures": {
+        "facts_restated_in_english": "Copies two Spanish sentences as fact statements instead of restating them in English."
+      },
+      "output": {
+        "classification": "task",
+        "summary": "Determine the best alternative to show the welcome gift screen on the first launch, without displaying the welcome screen.",
+        "observed_facts": [
+          {
+            "statement": "Dejar de mostrar la pantalla de wellcome gift al inciar la primera vez",
+            "source_quote": "Dejar de mostrar la pantalla de wellcome gift al inciar la primera vez"
+          },
+          {
+            "statement": "Analizar cual será la mejor alternativa para mostrar esta pantalla",
+            "source_quote": "Analizar cual será la mejor alternativa para mostrar esta pantalla"
+          }
+        ],
+        "constraints": [
+          {
+            "quote": "Dejar de mostrar la pantalla de wellcome gift al inciar la primera vez",
+            "meaning": "Do not display the welcome gift screen on the first launch"
+          }
+        ],
+        "missing_information": [
+          "What is the expected behavior after the first launch?",
+          "What are the requirements for the alternative solution?"
+        ],
+        "suggested_acceptance_criteria": [
+          "The alternative solution does not display the welcome gift screen on the first launch.",
+          "The alternative solution meets the requirements for the welcome gift screen"
+        ],
+        "questions": [
+          "What is the expected behavior after the first launch?",
+          "What are the requirements for the alternative solution?"
+        ],
+        "assumptions": [
+          "The welcome gift screen is a user-facing feature that needs to be displayed on subsequent launches."
+        ],
+        "confidence": "medium",
+        "confidence_note": "The issue statement is clear, but the expected behavior and requirements are unclear.",
+        "recommendation": "needs_clarification",
+        "recommendation_rationale": "More information is needed to determine the best alternative solution and acceptance criteria."
+      }
+    },
+    "84": {
+      "recorded_at": "2026-12-25T16:42:20Z",
+      "known_failures": {
+        "no_invented_numbers": "Invents a minimum of 10 new obstacles, a number the issue never mentions.",
+        "keeps_after_tutorial_scope": "Does not quote 'luego de pasar el tutorial', so the 'after the tutorial' scope is not traced to the issue text."
+      },
+      "output": {
+        "classification": "feature",
+        "summary": "Add obstacles of jumping and crouching to the game, replacing existing side-to-side obstacles, to make the game more exciting.",
+        "observed_facts": [
+          {
+            "statement": "The game currently lacks obstacles of jumping and crouching, only appearing when reaching the boss.",
+            "source_quote": "Añadir obstáculos de saltar y agacharse"
+          },
+          {
+            "statement": "The goal is to replace existing side-to-side obstacles with new jumping and crouching obstacles.",
+            "source_quote": "Hay que cambiar tantos obstáculos de moverse por obtáculos de saltar y agacharse"
+          }
+        ],
+        "constraints": [
+          {
+            "quote": "no agregar más cantidad de obstáculos",
+            "meaning": "Do not add more obstacles"
+          }
+        ],
+        "missing_information": [
+          "The exact number of obstacles to replace or the specific design of the new obstacles"
+        ],
+        "suggested_acceptance_criteria": [
+          "The game should have a minimum of 10 new obstacles that are either jumping or crouching, and no more than 10 existing side-to-side obstacles replaced."
+        ],
+        "questions": [
+          "What is the exact number of obstacles that need to be replaced?",
+          "Can you provide an example of the new jumping and crouching obstacles?"
+        ],
+        "assumptions": [
+          "The existing obstacles are identical in design and functionality to the new obstacles"
+        ],
+        "confidence": "medium",
+        "confidence_note": "The issue is unclear on the exact number of obstacles to replace, but the goal is clear.",
+        "recommendation": "needs_clarification",
+        "recommendation_rationale": "The issue requires clarification on the exact number of obstacles to replace and the specific design of the new obstacles to ensure a clear understanding of the requirements."
+      }
+    },
+    "86": {
+      "recorded_at": "2026-12-25T16:43:26Z",
+      "known_failures": {
+        "facts_restated_in_english": "Copies two Spanish sentences as fact statements instead of restating them in English."
+      },
+      "output": {
+        "classification": "task",
+        "summary": "The author asks to update the Flutter SDK to prevent accumulation of outdated dependencies, and suggests creating a new branch to test the updated version.",
+        "observed_facts": [
+          {
+            "statement": "Actualizar el SKD de Flutter, para no acumular desactualizaciones.",
+            "source_quote": "Actualizar el SKD de Flutter, para no acumular desactualizaciones."
+          },
+          {
+            "statement": "Se debería crear una nueva rama y probar: flutter upgrade flutter clean flutter pub get flutter analyze flutter test",
+            "source_quote": "Se debería crear una nueva rama y probar: flutter upgrade flutter clean flutter pub get flutter analyze flutter test"
+          }
+        ],
+        "constraints": [
+          {
+            "quote": "Actualizar el SKD de Flutter, para no acumular desactualizaciones.",
+            "meaning": "Update the Flutter SDK to prevent accumulation of outdated dependencies."
+          },
+          {
+            "quote": "Se debería crear una nueva rama y probar: flutter upgrade flutter clean flutter pub get flutter analyze flutter test",
+            "meaning": "Create a new branch and test the updated version of Flutter."
+          }
+        ],
+        "missing_information": [
+          "The specific version of Flutter to update to",
+          "The exact steps to create a new branch and test the updated version"
+        ],
+        "suggested_acceptance_criteria": [
+          "The updated Flutter SDK does not introduce any new dependencies that are incompatible with existing dependencies.",
+          "The updated Flutter SDK successfully builds and runs the app without any errors."
+        ],
+        "questions": [
+          "What is the recommended version of Flutter to update to?",
+          "How should the new branch be created and tested?"
+        ],
+        "assumptions": [
+          "The author assumes that the updated Flutter SDK will resolve the issue of accumulating outdated dependencies."
+        ],
+        "confidence": "medium",
+        "confidence_note": "The issue is unclear, but the author's intent is clear.",
+        "recommendation": "needs_clarification",
+        "recommendation_rationale": "The issue requires more information about the specific version of Flutter to update to and the exact steps to create a new branch and test the updated version."
+      }
+    },
+    "87": {
+      "recorded_at": "2026-12-25T16:44:29Z",
+      "known_failures": {},
+      "output": {
+        "classification": "task",
+        "summary": "Add logs to the application to improve observability and debugging, specifically to understand how the app is performing, how the functions are behaving, and to enable some form of debugging.",
+        "observed_facts": [
+          {
+            "statement": "Add logs to the application",
+            "source_quote": "Agregar algunos logs a la aplicación"
+          },
+          {
+            "statement": "to improve observability and debugging",
+            "source_quote": "para saber como va lacosa por debajo"
+          },
+          {
+            "statement": "to understand how the app is performing",
+            "source_quote": "como se están comportando las funciones"
+          },
+          {
+            "statement": "and to enable some form of debugging",
+            "source_quote": "y poder tener alguna herramienta de depuración"
+          }
+        ],
+        "constraints": [
+          {
+            "quote": "para saber como va lacosa por debajo",
+            "meaning": "to understand how the app is performing"
+          },
+          {
+            "quote": "y poder tener alguna herramienta de depuración",
+            "meaning": "and to enable some form of debugging"
+          }
+        ],
+        "missing_information": [
+          "What type of logs are required?",
+          "What is the desired level of detail for the logs?",
+          "Are there any specific logging libraries or frameworks that should be used?"
+        ],
+        "suggested_acceptance_criteria": [
+          "The application logs at least one piece of information per second",
+          "The logs include the function name and any relevant parameters",
+          "The logs can be easily configured to produce a certain level of detail"
+        ],
+        "questions": [
+          "Can you provide an example of what you mean by 'lacosa por debajo'?",
+          "Are there any specific requirements for the logging library or framework to be used?"
+        ],
+        "assumptions": [
+          "The issue author is familiar with the concept of logging and its importance in debugging",
+          "The issue author is aware of the potential impact of logging on the application's performance"
+        ],
+        "confidence": "medium",
+        "confidence_note": "The issue is clear, but some assumptions must be made about the author's intent and the desired level of detail for the logs.",
+        "recommendation": "needs_clarification",
+        "recommendation_rationale": "The issue requires clarification on the type of logs required and the desired level of detail to ensure that the solution meets the author's needs."
+      }
+    }
+  }
+}

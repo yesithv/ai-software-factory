@@ -306,6 +306,7 @@ FLAG_CANDIDATE_INSTRUCTIONS = "candidate_contains_instructions"
 FLAG_CONFIRMING_WORDING = "confirming_wording"
 FLAG_NOT_ASSESSED = "not_assessed"
 FLAG_DROPPED_FOR_CONTEXT = "dropped_for_context"
+FLAG_REASON_NOT_ENGLISH = "reason_not_english"
 
 VALIDATION_FLAG_LABELS = {
     FLAG_NOT_MERGED_OR_COMPLETED: "Downgraded: only a merged pull request or an issue closed as completed can resolve work",
@@ -316,7 +317,20 @@ VALIDATION_FLAG_LABELS = {
     FLAG_CONFIRMING_WORDING: "The model's reason sounds certain; it is still only a suggestion",
     FLAG_NOT_ASSESSED: "Not assessed by the model",
     FLAG_DROPPED_FOR_CONTEXT: "Not sent to the model (context limit)",
+    FLAG_REASON_NOT_ENGLISH: "The model's reason is not in English",
 }
+
+# Function words that only occur in Spanish text (used to notice AI text that is not in English).
+_SPANISH_FUNCTION_WORDS = frozenset(
+    "de la el los las que se en con por para una del al sobre ambos es son pero como este esta estos lo y o "
+    "mas muy sin hay su sus ni tambien".split()
+)
+
+
+def looks_spanish(text: str) -> bool:
+    words = [normalize(word) for word in _WORD.findall(text or "")]
+    hits = sum(word in _SPANISH_FUNCTION_WORDS for word in words)
+    return hits >= 2 and hits / max(1, len(words)) >= 0.25
 
 _CONFIRMING_WORDING = re.compile(r"(?i)\b(confirmed|is a duplicate of|fixed by)\b")
 _QUOTE_EDGES = " \t\n\"'\u201c\u201d\u2018\u2019\u00ab\u00bb.,;:"
@@ -374,6 +388,8 @@ def validate_assessment(
                 relation = "related"
         if _CONFIRMING_WORDING.search(item.reason):
             flags.append(FLAG_CONFIRMING_WORDING)
+        if looks_spanish(item.reason):
+            flags.append(FLAG_REASON_NOT_ENGLISH)
 
         assessed[candidate.number] = candidate.model_copy(update={
             "relation": relation, "reason": item.reason, "quote_from_target": quote_target,

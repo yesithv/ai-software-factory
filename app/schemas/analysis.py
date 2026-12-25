@@ -74,8 +74,9 @@ class ModelAnalysis(_ModelPart):
     suggested_acceptance_criteria: list[str]
     questions: list[str]
     assumptions: list[str]
-    duplicate_candidates: list[ModelReference]
-    resolved_candidates: list[ModelReference]
+    # Only analyses made with prompt v1 contain these; v1.1 leaves them to the Evidence Check.
+    duplicate_candidates: list[ModelReference] = Field(default_factory=list)
+    resolved_candidates: list[ModelReference] = Field(default_factory=list)
     confidence: Confidence
     confidence_note: str
     recommendation: Recommendation
@@ -119,12 +120,23 @@ def _inline_refs(node: Any, defs: dict[str, Any]) -> Any:
     return node
 
 
+# Fields and values the model is no longer asked for (prompt v1.1): duplicates and resolved work come from
+# the Evidence Check. Stored v1 analyses keep them.
+EVIDENCE_CHECK_FIELDS = ("duplicate_candidates", "resolved_candidates")
+
+
 def model_output_schema() -> dict[str, Any]:
     """JSON schema sent to the provider: references inlined, list sizes bounded."""
     schema = ModelAnalysis.model_json_schema()
     resolved = _inline_refs(schema, schema.get("$defs", {}))
+    for name in EVIDENCE_CHECK_FIELDS:
+        resolved["properties"].pop(name, None)
+    resolved["required"] = [name for name in resolved.get("required", []) if name not in EVIDENCE_CHECK_FIELDS]
     for name, limit in LIST_LIMITS.items():
-        resolved["properties"][name]["maxItems"] = limit
+        if name in resolved["properties"]:
+            resolved["properties"][name]["maxItems"] = limit
+    recommendation = resolved["properties"]["recommendation"]
+    recommendation["enum"] = [value for value in recommendation["enum"] if value != "possible_duplicate"]
     return resolved
 
 

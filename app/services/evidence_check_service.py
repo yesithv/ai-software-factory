@@ -7,6 +7,7 @@ the analysis proposal it belongs to is never affected. Nothing is written to Git
 
 from __future__ import annotations
 
+import re
 import time
 from datetime import datetime, timezone
 from typing import Callable
@@ -33,6 +34,21 @@ ProgressCallback = Callable[[str], None]
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+_LOCAL_ID = re.compile(r"\bC(\d{1,3})\b")
+
+
+def _with_numbers(text: str, ids: dict[str, EvidenceCandidate]) -> str:
+    """Replace the prompt's local IDs (C1, C2, ...) in AI text with the GitHub numbers they stand for."""
+    def replace(match: re.Match) -> str:
+        candidate = ids.get(f"C{match.group(1)}")
+        return f"#{candidate.number}" if candidate is not None else match.group(0)
+    return _LOCAL_ID.sub(replace, text or "")
+
+
+def _with_numbers_in_reason(candidate: EvidenceCandidate, ids: dict[str, EvidenceCandidate]) -> EvidenceCandidate:
+    return candidate.model_copy(update={"reason": _with_numbers(candidate.reason, ids)}) if candidate.reason else candidate
 
 
 def _summarize(exc: ValidationError) -> str:
@@ -115,12 +131,16 @@ class EvidenceCheckService:
 
         texts = {cid: prompt.candidate_text(candidate) for cid, candidate in built.ids.items()}
         assessed, warnings = ev.validate_assessment(output, built.ids, built.target, texts)
-        final = [assessed.get(candidate.number, candidate) for candidate in candidates]
+        final = [_with_numbers_in_reason(assessed.get(candidate.number, candidate), built.ids)
+                 for candidate in candidates]
+        note = _with_numbers(output.note, built.ids)
+        if note and ev.looks_spanish(note):
+            warnings.append("The model's note is not written in English.")
         log.info("Evidence assessment for #%d finished", issue.number,
                  extra={**context, "stage": "assessment", "candidates": len(built.ids), "duration_ms": assessment_ms,
                         "model": self._llm.model})
         return EvidenceCheck(**base, **llm_fields, status=retrieval.status, candidates=final,
-                             note=output.note, uncertainty=output.uncertainty, messages=[*messages, *warnings],
+                             note=note, uncertainty=output.uncertainty, messages=[*messages, *warnings],
                              error_code=retrieval.error_code, raw_model_output=raw_output, attempts=attempts,
                              assessment_ms=assessment_ms, finished_at=_utcnow())
 

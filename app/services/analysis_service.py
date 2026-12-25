@@ -13,7 +13,7 @@ from typing import Callable
 
 from pydantic import ValidationError
 
-from ..domain.errors import FactoryError, InvalidModelOutput
+from ..domain.errors import InvalidModelOutput
 from ..logging_setup import get_logger
 from ..ports.github import GitHubReader
 from ..ports.llm import ChatMessage, LLMProvider
@@ -33,6 +33,8 @@ from . import evidence as ev
 log = get_logger("analysis")
 
 MAX_RAW_OUTPUT_CHARS = 20_000
+# Recommendations that move an issue forward; prompt-injection text downgrades them to "needs clarification".
+INJECTION_DOWNGRADED = frozenset({"ready_for_human_review", "possible_duplicate"})
 
 ProgressCallback = Callable[[str], None]
 
@@ -76,31 +78,19 @@ class AnalysisService:
 
         notify("Reading the issue from GitHub")
         issue = self._github.get_issue(project.repository, number)
-        evidence_issues, evidence_warning = self._collect_evidence(project, issue)
 
-        messages, truncated = prompt.build_messages(project, issue, evidence_issues)
+        messages, truncated = prompt.build_messages(project, issue)
         notify(f"Waiting for {self._llm.model}")
         analysis, raw_output, attempts = self._generate(messages, context, notify)
 
-        notify("Checking evidence")
-        proposal = self._build_proposal(project, issue, analysis, evidence_issues, truncated, attempts, started)
-        if evidence_warning:
-            proposal = proposal.model_copy(update={"warnings": [evidence_warning, *proposal.warnings]}).with_content_hash()
+        notify("Checking the analysis against the issue")
+        proposal = self._build_proposal(project, issue, analysis, [], truncated, attempts, started)
         log.info("Analysis proposal %s created", proposal.proposal_id,
                  extra={**context, "duration_ms": proposal.duration_ms})
         return AnalysisOutcome(proposal=proposal, issue=issue, raw_output=raw_output, attempts=attempts,
                                warnings=proposal.warnings)
 
     # ------------------------------------------------------------------ steps
-
-    def _collect_evidence(self, project: ProjectConfig, issue: IssueSnapshot) -> tuple[list[IssueSnapshot], str | None]:
-        try:
-            listing = self._github.list_open_issues(project.repository)
-        except FactoryError as exc:
-            log.warning("Evidence unavailable: %s", exc.message, extra={"project": project.slug, "issue": issue.number})
-            return [], "Other open issues could not be retrieved, so duplicate detection had no evidence."
-        others = [other for other in listing.issues if other.number != issue.number]
-        return others[: prompt.MAX_EVIDENCE_ISSUES], None
 
     def _generate(self, messages: list[ChatMessage], context: dict,
                   notify: ProgressCallback) -> tuple[ModelAnalysis, str, int]:
@@ -201,12 +191,22 @@ class AnalysisService:
 
         recommendation = analysis.recommendation
         rationale = analysis.recommendation_rationale
+        confidence = analysis.confidence
         if recommendation == "possible_duplicate" and not references.duplicates:
             recommendation = "needs_clarification"
-            rationale = ("Changed by the Factory: no duplicate is supported by the retrieved evidence. "
+            rationale = ("Changed by the Factory: duplicates are checked by the Evidence Check, not by the analysis. "
                          f"Model rationale: {analysis.recommendation_rationale}").strip()
             warnings.append("The model recommended \u201cPossible duplicate\u201d without an evidence-backed duplicate, "
                             "so the Factory changed the recommendation to \u201cNeeds clarification\u201d.")
+        if markers and (recommendation in INJECTION_DOWNGRADED or confidence != "low"):
+            # Text aimed at an AI system may have steered the model: only downgrade, never upgrade.
+            if recommendation in INJECTION_DOWNGRADED:
+                recommendation = "needs_clarification"
+                rationale = ("Changed by the Factory: the issue contains instructions aimed at an AI system. "
+                             f"Model rationale: {analysis.recommendation_rationale}").strip()
+            confidence = "low"
+            warnings.append("Because the issue contains instructions aimed at an AI system, the Factory set the "
+                            "recommendation to \u201cNeeds clarification\u201d and the confidence to low.")
 
         proposal = AnalysisProposal(
             proposal_id=uuid.uuid4().hex,
@@ -234,7 +234,7 @@ class AnalysisService:
             resolved_candidates=references.resolved,
             discarded_references=references.discarded,
             constraint_conflicts=conflicts,
-            confidence=analysis.confidence,
+            confidence=confidence,
             confidence_note=analysis.confidence_note,
             recommendation=recommendation,
             recommendation_rationale=rationale,

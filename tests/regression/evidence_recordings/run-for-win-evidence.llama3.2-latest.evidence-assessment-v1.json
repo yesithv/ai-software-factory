@@ -1,0 +1,283 @@
+{
+  "suite": "run-for-win-evidence",
+  "model": "llama3.2:latest",
+  "prompt_version": "evidence-assessment/v1",
+  "source": "Recorded by tests/test_evidence_regression.py, one scenario per cold Ollama prompt cache.",
+  "scenarios": {
+    "duplicate-rereport-78": {
+      "recorded_at": "2026-12-25T16:48:40Z",
+      "known_failures": {
+        "reasons_in_english": "Writes every reason and the note in Spanish, although the prompt asks for English (the target issue is Spanish).",
+        "issue_78_possible_duplicate": "Assesses #78, the original report of the same problem, as related instead of a possible duplicate.",
+        "pr_79_possibly_resolves": "Calls merged PR #79 a possible duplicate (validation downgrades a pull request to related) instead of possibly resolved by."
+      },
+      "output": {
+        "assessments": [
+          {
+            "id": "C1",
+            "relation": "possible_duplicate",
+            "reason": "Los comodines de la pista se ven igual que en el tacometro",
+            "quote_from_target": "Expected: the pickups on the road use the same colors and symbols as the HUD.",
+            "quote_from_candidate": "En la pista no se parecian a los del tacometro (dock del HUD). Eran circulos con brillo, el escudo usaba otro azul (#00AAFF vs #2E9BFF) y un ️ sin selector U+FE0F (en muchos moviles sale como simbolo plano), y de lejos ni se dibujaba el emoji. Colores y emojis estaban copiados a mano en varios archivos. - Una sola fuente de verdad (powerup badge.dart): PowerupIdentity (color + emoji) y PowerupBadgePainter, el unico codigo que pinta un comodin. Lo usan la pista (PowerupComponent) y el casillero del tacometro (P…)."
+          },
+          {
+            "id": "C2",
+            "relation": "related",
+            "reason": "Ambos hablan sobre comodines",
+            "quote_from_target": "",
+            "quote_from_candidate": ""
+          },
+          {
+            "id": "C3",
+            "relation": "not_related",
+            "reason": "El HUD se refiere a la interfaz de usuario, no a los comodines",
+            "quote_from_target": "",
+            "quote_from_candidate": ""
+          },
+          {
+            "id": "C4",
+            "relation": "not_related",
+            "reason": "El SDK de Flutter se refiere a la biblioteca de desarrollo de Flutter, no a los comodines",
+            "quote_from_target": "",
+            "quote_from_candidate": ""
+          },
+          {
+            "id": "C5",
+            "relation": "related",
+            "reason": "Ambos hablan sobre la barra de progreso",
+            "quote_from_target": "",
+            "quote_from_candidate": ""
+          },
+          {
+            "id": "C6",
+            "relation": "related",
+            "reason": "Ambos hablan sobre la barra de progreso",
+            "quote_from_target": "",
+            "quote_from_candidate": ""
+          },
+          {
+            "id": "C7",
+            "relation": "related",
+            "reason": "Ambos hablan sobre la barra de progreso",
+            "quote_from_target": "",
+            "quote_from_candidate": ""
+          },
+          {
+            "id": "C8",
+            "relation": "related",
+            "reason": "Ambos hablan sobre la barra de progreso",
+            "quote_from_target": "",
+            "quote_from_candidate": ""
+          }
+        ],
+        "note": "No se encontraron coincidencias directas, pero algunos candidates hablan sobre temas relacionados",
+        "uncertainty": "medium"
+      }
+    },
+    "resolved-77-by-pr-80": {
+      "recorded_at": "2026-12-25T16:49:49Z",
+      "known_failures": {
+        "pr_80_possibly_resolves": "Assesses merged PR #80, the change that closed #77, as not related ('different topic'); it is still shown under Linked on GitHub."
+      },
+      "output": {
+        "assessments": [
+          {
+            "id": "C1",
+            "relation": "not_related",
+            "reason": "different topic",
+            "quote_from_target": "",
+            "quote_from_candidate": "ci: desplegar dev en /dev/ y main en la raiz; PR a main solo desde dev Fixes #77"
+          },
+          {
+            "id": "C2",
+            "relation": "not_related",
+            "reason": "no description",
+            "quote_from_target": "",
+            "quote_from_candidate": ""
+          },
+          {
+            "id": "C3",
+            "relation": "not_related",
+            "reason": "different topic",
+            "quote_from_target": "",
+            "quote_from_candidate": "Merge pull request #83 from yesithv/dev"
+          },
+          {
+            "id": "C4",
+            "relation": "related",
+            "reason": "similar workflow",
+            "quote_from_target": "",
+            "quote_from_candidate": "- Nuevo workflow borrar-ramas-mezcladas.yml: en pull request closed con base dev y merged, borra la rama origen en GitHub (solo PR del mismo repo)."
+          },
+          {
+            "id": "C5",
+            "relation": "not_related",
+            "reason": "no description",
+            "quote_from_target": "",
+            "quote_from_candidate": ""
+          },
+          {
+            "id": "C6",
+            "relation": "not_related",
+            "reason": "no description",
+            "quote_from_target": "",
+            "quote_from_candidate": ""
+          },
+          {
+            "id": "C7",
+            "relation": "not_related",
+            "reason": "different topic",
+            "quote_from_target": "",
+            "quote_from_candidate": "En pruebas en el movil el nino no sabia si debia tomar el escudo, el iman y el rayo: en la pista no se parecian a los del tacometro (dock del HUD)."
+          },
+          {
+            "id": "C8",
+            "relation": "not_related",
+            "reason": "different topic",
+            "quote_from_target": "",
+            "quote_from_candidate": "Actualizar el SKD de Flutter, para no acumular desactualizaciones."
+          }
+        ],
+        "note": "Most candidates are not related to the target issue, but some have similar workflows or topics.",
+        "uncertainty": "low"
+      }
+    },
+    "no-related-work-87": {
+      "recorded_at": "2026-12-25T16:51:16Z",
+      "known_failures": {
+        "reasons_in_english": "Writes every reason and the note in Spanish, although the prompt asks for English (the target issue is Spanish)."
+      },
+      "output": {
+        "assessments": [
+          {
+            "id": "C1",
+            "relation": "not_related",
+            "reason": "No se menciona el tema de logs",
+            "quote_from_target": "",
+            "quote_from_candidate": "Bajar el corredor y despejar la vista de la pista"
+          },
+          {
+            "id": "C2",
+            "relation": "not_related",
+            "reason": "No se menciona el tema de logs",
+            "quote_from_target": "",
+            "quote_from_candidate": "Unifica la distribución de botones de Victory con la de Game Over"
+          },
+          {
+            "id": "C3",
+            "relation": "not_related",
+            "reason": "No se menciona el tema de logs",
+            "quote_from_target": "",
+            "quote_from_candidate": "Rediseño de acciones y barra de progreso en la pantalla Game Over"
+          },
+          {
+            "id": "C4",
+            "relation": "not_related",
+            "reason": "No se menciona el tema de logs",
+            "quote_from_target": "",
+            "quote_from_candidate": "Rediseña acciones y barra de progreso del Game Over"
+          },
+          {
+            "id": "C5",
+            "relation": "not_related",
+            "reason": "No se menciona el tema de logs",
+            "quote_from_target": "",
+            "quote_from_candidate": "Podio con cajitas, medallas y personajes en el Ranking"
+          },
+          {
+            "id": "C6",
+            "relation": "not_related",
+            "reason": "No se menciona el tema de logs",
+            "quote_from_target": "",
+            "quote_from_candidate": "Activa el cobro real en móvil y documenta la publicación en Google Play"
+          },
+          {
+            "id": "C7",
+            "relation": "not_related",
+            "reason": "No se menciona el tema de logs",
+            "quote_from_target": "",
+            "quote_from_candidate": "docs: diseño y requerimientos técnicos del backend de validación de pagos"
+          },
+          {
+            "id": "C8",
+            "relation": "not_related",
+            "reason": "No se menciona el tema de logs",
+            "quote_from_target": "",
+            "quote_from_candidate": "Fix botón ¡CORRER! oculto fuera de pantalla en móvil"
+          }
+        ],
+        "note": "No se encontraron coincidencias con el tema de logs en ninguno de los candidatos",
+        "uncertainty": "high"
+      }
+    },
+    "spanish-84": {
+      "recorded_at": "2026-12-25T16:53:02Z",
+      "known_failures": {
+        "reasons_in_english": "Writes every reason and the note in Spanish, although the prompt asks for English (the target issue is Spanish).",
+        "related_prs_are_related": "Assesses PR #66 (guided tutorial and touch controls) as not related; it also calls PR #18 a possible duplicate, which validation downgrades to related."
+      },
+      "output": {
+        "assessments": [
+          {
+            "id": "C1",
+            "relation": "not_related",
+            "reason": "No se menciona el tipo de obstáculo ni la jugabilidad",
+            "quote_from_target": "",
+            "quote_from_candidate": "feat(runner): tutorial guiado + controles táctiles fiables"
+          },
+          {
+            "id": "C2",
+            "relation": "possible_duplicate",
+            "reason": "Ambos mencionan obstáculos temáticos y la jugabilidad",
+            "quote_from_target": "Añadir obstáculos de saltar y agacharse",
+            "quote_from_candidate": "pelea contra el jefe temático al final de la carrera de cada mundo"
+          },
+          {
+            "id": "C3",
+            "relation": "related",
+            "reason": "Ambos mencionan obstáculos temáticos y la jugabilidad",
+            "quote_from_target": "Añadir obstáculos de saltar y agacharse",
+            "quote_from_candidate": "Obstáculos temáticos y escenografía lateral por mundo"
+          },
+          {
+            "id": "C4",
+            "relation": "not_related",
+            "reason": "No se menciona el tipo de obstáculo ni la jugabilidad",
+            "quote_from_target": "Añadir obstáculos de saltar y agacharse",
+            "quote_from_candidate": "Bajar el corredor y despejar la vista de la pista"
+          },
+          {
+            "id": "C5",
+            "relation": "not_related",
+            "reason": "No se menciona el tipo de obstáculo ni la jugabilidad",
+            "quote_from_target": "Añadir obstáculos de saltar y agacharse",
+            "quote_from_candidate": "feat(runner): retomar la carrera pagando (revive) antes del Game Over"
+          },
+          {
+            "id": "C6",
+            "relation": "not_related",
+            "reason": "No se menciona el tipo de obstáculo ni la jugabilidad",
+            "quote_from_target": "Añadir obstáculos de saltar y agacharse",
+            "quote_from_candidate": "fix(runner): contar las monedas de la carrera actual al revivir (+ analyze 0 issues)"
+          },
+          {
+            "id": "C7",
+            "relation": "not_related",
+            "reason": "No se menciona el tipo de obstáculo ni la jugabilidad",
+            "quote_from_target": "Añadir obstáculos de saltar y agacharse",
+            "quote_from_candidate": "Anima el personaje al terminar la carrera (game over y victoria)"
+          },
+          {
+            "id": "C8",
+            "relation": "not_related",
+            "reason": "No se menciona el tipo de obstáculo ni la jugabilidad",
+            "quote_from_target": "Añadir obstáculos de saltar y agacharse",
+            "quote_from_candidate": "feat/ajustes-carrera-personajes"
+          }
+        ],
+        "note": "No se encontraron coincidencias directas con el target, pero algunos candidatos mencionan obstáculos temáticos y la jugabilidad",
+        "uncertainty": "low"
+      }
+    }
+  }
+}

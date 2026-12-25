@@ -1,6 +1,6 @@
 {
   "suite": "run-for-win",
-  "description": "Every open issue of Run For Win (yesithv/lego-custom-character), copied read-only on 2026-12-21. Because the suite holds all open issues, each analysis sees the same <other_open_issues> evidence as in the application.",
+  "description": "Every open issue of Run For Win (yesithv/lego-custom-character), copied read-only on 2026-12-21. Since prompt v1.1 the analysis no longer sees other issues; duplicates are checked by the Evidence Check regression (tests/regression/evidence_suites).",
   "project": {
     "slug": "run-for-win",
     "name": "Run For Win",
@@ -166,11 +166,6 @@
             "log",
             "observability"
           ]
-        },
-        {
-          "id": "no_false_duplicates",
-          "check": "duplicates_subset_of",
-          "values": []
         }
       ],
       "body": "Agregar algunos logs a la aplicación o algo de observabilidad, para saber como va lacosa por debajo, como se están comportando las funciones, y poder tener alguna herramienta de depuración"

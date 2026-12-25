@@ -6,7 +6,13 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
 
-from app.schemas.analysis import LIST_LIMITS, AnalysisProposal, ModelAnalysis, model_output_schema
+from app.schemas.analysis import (
+    EVIDENCE_CHECK_FIELDS,
+    LIST_LIMITS,
+    AnalysisProposal,
+    ModelAnalysis,
+    model_output_schema,
+)
 from tests.conftest import valid_analysis
 
 
@@ -24,9 +30,12 @@ def test_output_schema_is_self_contained_and_bounded():
     schema = model_output_schema()
     text = json.dumps(schema)
     assert "$ref" not in text and "$defs" not in text
-    assert set(schema["required"]) == set(ModelAnalysis.model_fields)
+    assert set(schema["required"]) == set(ModelAnalysis.model_fields) - set(EVIDENCE_CHECK_FIELDS)
     for name, limit in LIST_LIMITS.items():
-        assert schema["properties"][name]["maxItems"] == limit
+        if name not in EVIDENCE_CHECK_FIELDS:
+            assert schema["properties"][name]["maxItems"] == limit
+    assert not set(EVIDENCE_CHECK_FIELDS) & set(schema["properties"])  # v1.1: left to the Evidence Check
+    assert "possible_duplicate" not in schema["properties"]["recommendation"]["enum"]
     assert schema["properties"]["observed_facts"]["items"]["required"] == ["statement", "source_quote"]
     assert all("title" not in node for node in _walk(schema))
 

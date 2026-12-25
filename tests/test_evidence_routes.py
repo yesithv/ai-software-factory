@@ -254,3 +254,34 @@ def test_new_pages_and_states_are_in_english(board_client, board_app, client):
     assert_english(board_client, "/settings/test-github-project", method="post", data={"csrf_token": token})
     assert_english(board_client, "/issues/86/evidence", method="post", data={"csrf_token": token})
     assert_english(client, "/issues/")
+
+
+def test_possible_duplicate_is_shown_next_to_the_recommendation(settings, tmp_path):
+    # Prompt v1.1 leaves duplicates to the Evidence Check (#204 -> #203 in the regression suite); the issue page
+    # must show the Evidence Check's possible duplicate right next to the analysis recommendation.
+    from tests.conftest import make_issue
+
+    github = FakeGitHubReader([make_issue(204, "Add a dark theme to Settings",
+                                          "Please add a dark theme toggle in Settings. The rest of the app can stay "
+                                          "light for now.")], auth_mode="token")
+    github.items = {203: make_item(203, "Dark mode for the settings page",
+                                   "Add a dark mode option to the Settings page.", state="open")}
+    llm = FakeLLMProvider([
+        valid_analysis(recommendation="ready_for_human_review", observed_facts=[], constraints=[]),
+        {"assessments": [{"id": "C1", "relation": "possible_duplicate", "reason": "Same dark theme request.",
+                          "quote_from_target": "dark theme", "quote_from_candidate": "Dark mode for the settings page"}],
+         "note": "One possible duplicate.", "uncertainty": "low"},
+    ])
+    application = create_app(settings, github_reader=github, llm_provider=llm)
+    try:
+        client = application.test_client()
+        analyze(client, 204)
+        html = client.get("/issues/204").get_data(as_text=True)
+        overview = html[html.index('class="meta-list meta-compact analysis-overview"'):]
+        overview = overview[:overview.index("</dl>")]
+        text = visible_text(overview)
+        assert "Ready for human review" in text and "Evidence check: 1 possible duplicate" in text
+        assert 'href="#evidence"' in overview
+        assert "#203 Dark mode for the settings page" in visible_text(html[html.index('id="evidence"'):])
+    finally:
+        application.extensions["factory"].close()

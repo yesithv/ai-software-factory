@@ -41,7 +41,7 @@
 </form>
 {%- endmacro %}
 
-{% macro analysis_panel(issue, proposal, outdated, model, active_run=None, queue_position=None) -%}
+{% macro analysis_panel(issue, proposal, outdated, model, active_run=None, queue_position=None, evidence=None) -%}
 <section class="card analysis-card" id="analysis" aria-labelledby="analysis-heading">
   <div class="card-header">
     <h2 id="analysis-heading">AI analysis</h2>
@@ -94,7 +94,15 @@
 
   <dl class="meta-list meta-compact analysis-overview">
     <div><dt>Classification</dt><dd>{{ ui.badge(proposal.classification_label, "ai") }}</dd></div>
-    <div><dt>Recommendation</dt><dd>{{ ui.badge(proposal.recommendation_label, "ai") }}</dd></div>
+    <div><dt>Recommendation</dt><dd>{{ ui.badge(proposal.recommendation_label, "ai") }}
+      {%- if evidence and (evidence.has_possible_duplicates or evidence.has_possible_resolution) %}
+      <a class="evidence-hint" href="#evidence">
+        {%- set dup = evidence.candidates|selectattr("relation", "equalto", "possible_duplicate")|list|length -%}
+        {%- set res = evidence.candidates|selectattr("relation", "equalto", "possibly_resolved_by")|list|length -%}
+        {%- if dup %} {{ ui.badge("Evidence check: %d possible duplicate%s"|format(dup, "" if dup == 1 else "s"), "warning", "Candidates found by the Evidence check, not confirmed") }}{% endif -%}
+        {%- if res %} {{ ui.badge("Evidence check: %d possibly resolved by"|format(res), "warning", "Candidates found by the Evidence check, not confirmed") }}{% endif -%}
+      </a>
+      {%- endif %}</dd></div>
     <div><dt>Confidence</dt><dd>{{ ui.badge(proposal.confidence|capitalize, "ai") }}</dd></div>
     <div><dt>Analyzed</dt><dd><span title="{{ proposal.created_at|utc }}">{{ proposal.created_at|reltime }}</span></dd></div>
   </dl>

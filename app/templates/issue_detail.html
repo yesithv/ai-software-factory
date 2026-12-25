@@ -67,7 +67,7 @@
   </section>
 
   <div class="analysis-column">
-    {{ analysis.analysis_panel(issue, proposal, outdated, model, active_run, queue_position) }}
+    {{ analysis.analysis_panel(issue, proposal, outdated, model, active_run, queue_position, evidence) }}
 
     {{ evidence_ui.evidence_panel(issue, evidence, evidence_history, latest_evidence_id, evidence_run, evidence_queue_position, active_run is not none, evidence_failed_run) }}
 

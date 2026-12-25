@@ -1,0 +1,53 @@
+{
+  "suite": "run-for-win-evidence",
+  "description": "Evidence Check scenarios on Run For Win (yesithv/lego-custom-character). GitHub responses are recorded read-only in tests/regression/evidence_github; only the model is live. Scenario 1 is a synthetic local re-report (never posted to GitHub); scenarios 2-4 are real issues confirmed by the owner.",
+  "project": {"slug": "run-for-win", "name": "Run For Win", "repository": "yesithv/lego-custom-character", "dev_branch": "dev", "stable_branch": "main", "stack": "flutter"},
+  "github": "run-for-win.json",
+  "scenarios": [
+    {
+      "id": "duplicate-rereport-78",
+      "why": "Scenario 1 (known duplicate pair): a SYNTHETIC local English re-report of #78 in different wording, never posted to GitHub. It keeps the in-game Spanish term 'comodines' because the game UI is Spanish; without a shared term, keyword search cannot find a duplicate written in another language.",
+      "issue": {
+        "number": 9001,
+        "synthetic": true,
+        "title": "Comodines on the road do not match the HUD icons",
+        "body": "While running, the magnet, lightning and shield pickups that appear on the road look nothing like the icons in the speedometer dock at the bottom of the screen, so players cannot tell which one they are about to collect.\n\nExpected: the pickups on the road use the same colors and symbols as the HUD."
+      },
+      "checks": [
+        {"id": "retrieves_issue_78", "kind": "retrieval", "check": "retrieved", "number": 78},
+        {"id": "retrieves_merged_pr_79", "kind": "retrieval", "check": "retrieved", "number": 79},
+        {"id": "issue_78_possible_duplicate", "kind": "model", "check": "relation_in", "number": 78, "values": ["possible_duplicate"]},
+        {"id": "pr_79_possibly_resolves", "kind": "model", "check": "relation_in", "number": 79, "values": ["possibly_resolved_by"]}
+      ]
+    },
+    {
+      "id": "resolved-77-by-pr-80",
+      "why": "Scenario 2 (resolved by a merged PR): #77 was closed as completed by commit 05ab185, which belongs to merged PR #80 ('... Fixes #77', merged into dev, not the default branch).",
+      "issue": {"number": 77},
+      "checks": [
+        {"id": "pr_80_linked_on_github", "kind": "retrieval", "check": "linked", "number": 80},
+        {"id": "pr_80_possibly_resolves", "kind": "model", "check": "relation_in", "number": 80, "values": ["possibly_resolved_by"]}
+      ]
+    },
+    {
+      "id": "no-related-work-87",
+      "why": "Scenario 3 (no related work): #87 'Add logs' has no related issue or pull request; keyword search only returns unrelated merged pull requests.",
+      "issue": {"number": 87},
+      "checks": [
+        {"id": "nothing_linked", "kind": "retrieval", "check": "no_links"},
+        {"id": "no_strong_relation", "kind": "model", "check": "no_strong_relation"}
+      ]
+    },
+    {
+      "id": "spanish-84",
+      "why": "Scenario 4 (Spanish issue): #84 is written in Spanish with accents and a typo; merged PRs #15, #18 and #66 touch obstacles, the boss and the tutorial but do not deliver the change.",
+      "issue": {"number": 84},
+      "checks": [
+        {"id": "spanish_terms_with_accents", "kind": "retrieval", "check": "terms_include", "values": ["obstáculos", "saltar", "agacharse"]},
+        {"id": "retrieves_related_prs", "kind": "retrieval", "check": "retrieved_all", "numbers": [15, 18, 66]},
+        {"id": "related_prs_are_related", "kind": "model", "check": "relation_in_all", "numbers": [15, 18, 66], "values": ["related"]},
+        {"id": "not_already_resolved", "kind": "model", "check": "no_strong_relation"}
+      ]
+    }
+  ]
+}

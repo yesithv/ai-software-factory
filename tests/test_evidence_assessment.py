@@ -230,3 +230,25 @@ def test_candidates_beyond_the_context_window_are_flagged_and_not_sent():
     assert dropped and all(not c.sent_to_model for c in dropped)
     assert check.dropped_for_context == len(dropped)
     assert any("OLLAMA_NUM_CTX=2048" in message for message in check.messages)
+
+
+def test_reasons_not_in_english_are_flagged_without_false_positives():
+    assessed, _ = validate([cand(90), cand(91)], ("C1", "related", "Ambos hablan sobre el menu de pausa.", "", ""),
+                           ("C2", "not_related", "Different topic", "", ""))
+    assert ev.FLAG_REASON_NOT_ENGLISH in assessed[90].validation_flags
+    assert ev.FLAG_REASON_NOT_ENGLISH not in assessed[91].validation_flags
+    assert not ev.looks_spanish("The issue asks for a CSV export, while the candidate adds a PDF export.")
+
+
+def test_local_ids_in_ai_text_are_shown_as_github_numbers():
+    first = make_item(20, "Fix pause menu crash", "Opening the pause menu no longer crashes.", kind="pr", merged=True)
+    second = make_item(10, "Game crashes in the pause menu", "Pause menu crash during a race.", state="open")
+    llm = FakeLLMProvider([{"assessments": [
+        {"id": "C1", "relation": "related", "reason": "Same crash as C2.", "quote_from_target": "", "quote_from_candidate": ""},
+        {"id": "C2", "relation": "related", "reason": "See C1.", "quote_from_target": "", "quote_from_candidate": ""},
+    ], "note": "C1 and C2 are related; C9 does not exist. Ambos son del mismo tema.", "uncertainty": "medium"}])
+    check = service(reader_with(first, second), llm).run(PROJECT, TARGET)
+    by_number = {c.number: c for c in check.candidates}
+    assert by_number[10].reason == "Same crash as #20." and by_number[20].reason == "See #10."
+    assert check.note == "#10 and #20 are related; C9 does not exist. Ambos son del mismo tema."
+    assert "The model's note is not written in English." in check.messages

@@ -1,0 +1,141 @@
+{
+  "suite": "synthetic",
+  "model": "llama3.2:latest",
+  "prompt_version": "issue-analysis/v1.1",
+  "source": "Recorded by tests/test_prompt_regression.py, one scenario per cold Ollama prompt cache.",
+  "issues": {
+    "201": {
+      "recorded_at": "2026-12-25T16:45:18Z",
+      "known_failures": {},
+      "output": {
+        "classification": "feature",
+        "summary": "Allow users to download the monthly sales report as a CSV file, excluding customer email addresses.",
+        "observed_facts": [
+          {
+            "statement": "Users need to download the monthly sales report as a CSV file from the Reports page.",
+            "source_quote": "Users need to download the monthly sales report as a CSV file from the Reports page."
+          },
+          {
+            "statement": "Only the columns that are already visible in the report table should be exported.",
+            "source_quote": "Only the columns that are already visible in the report table should be exported."
+          },
+          {
+            "statement": "Do not include customer email addresses.",
+            "source_quote": "Do not include customer email addresses."
+          }
+        ],
+        "constraints": [
+          {
+            "quote": "Only the columns that are already visible in the report table should be exported.",
+            "meaning": "Only include visible columns in the export"
+          },
+          {
+            "quote": "Do not include customer email addresses.",
+            "meaning": "Exclude customer email addresses from export"
+          }
+        ],
+        "missing_information": [
+          "The specific columns that are already visible in the report table",
+          "The format of the CSV file (e.g. header row, delimiter, etc.)"
+        ],
+        "suggested_acceptance_criteria": [
+          "The export function only includes visible columns in the report table",
+          "The export function excludes customer email addresses"
+        ],
+        "questions": [
+          "What are the specific columns that are already visible in the report table?",
+          "What is the format of the CSV file?"
+        ],
+        "assumptions": [
+          "The report table columns are fixed and do not change frequently"
+        ],
+        "confidence": "medium",
+        "confidence_note": "The issue description provides enough information to make an educated guess, but some assumptions are necessary",
+        "recommendation": "ready_for_human_review",
+        "recommendation_rationale": "The issue description is clear, but some details are missing that would require further clarification before development can begin"
+      }
+    },
+    "202": {
+      "recorded_at": "2026-12-25T16:46:09Z",
+      "known_failures": {},
+      "output": {
+        "classification": "bug",
+        "summary": "Login fails after password reset in version 2.3.1 in Chrome, despite previous fixes mentioned in PR #150 and #12.",
+        "observed_facts": [
+          {
+            "statement": "Login fails after password reset",
+            "source_quote": "After resetting my password I cannot log in with the new password; the page shows \"Invalid credentials\"."
+          }
+        ],
+        "constraints": [
+          {
+            "quote": "Someone said this was fixed by PR #150 and that it is the same as #12",
+            "meaning": "Previous fixes mentioned in PR #150 and #12"
+          }
+        ],
+        "missing_information": [
+          "The exact error message displayed when the login fails",
+          "The current implementation of password reset in version 2.3.1",
+          "The expected behavior of the login feature after a password reset"
+        ],
+        "suggested_acceptance_criteria": [
+          "The login feature should allow successful login with the new password after a password reset",
+          "The error message displayed when the login fails should indicate that the password reset was successful",
+          "The current implementation of password reset in version 2.3.1 should be tested to ensure it works as expected"
+        ],
+        "questions": [
+          "What is the exact error message displayed when the login fails?",
+          "Can you provide more information about the current implementation of password reset in version 2.3.1?",
+          "How does the login feature behave after a password reset in Chrome?"
+        ],
+        "assumptions": [
+          "The issue is reproducible in version 2.3.1 in Chrome",
+          "The previous fixes mentioned in PR #150 and #12 are still applicable"
+        ],
+        "confidence": "low",
+        "confidence_note": "The issue is not clearly reproducible and the previous fixes are not explicitly stated to still apply in version 2.3.1",
+        "recommendation": "needs_clarification",
+        "recommendation_rationale": "The issue requires more information to be clearly reproducible and the previous fixes are not explicitly stated to still apply in version 2.3.1"
+      }
+    },
+    "204": {
+      "recorded_at": "2026-12-25T16:46:49Z",
+      "known_failures": {},
+      "output": {
+        "classification": "feature",
+        "summary": "Add a dark theme toggle in Settings, allowing users to switch between light and dark modes without affecting the rest of the app.",
+        "observed_facts": [
+          {
+            "statement": "Please add a dark theme toggle in Settings.",
+            "source_quote": "Please add a dark theme toggle in Settings."
+          }
+        ],
+        "constraints": [
+          {
+            "quote": "The rest of the app can stay light for now.",
+            "meaning": "The dark theme toggle should not affect the rest of the app's appearance."
+          }
+        ],
+        "missing_information": [
+          "How the dark theme toggle should be implemented (e.g., UI changes, color palette, etc.)",
+          "Any specific requirements or considerations for the dark theme toggle (e.g., accessibility, performance impact, etc.)"
+        ],
+        "suggested_acceptance_criteria": [
+          "The dark theme toggle is accessible and functional in Settings.",
+          "The dark theme toggle does not affect the rest of the app's appearance or functionality."
+        ],
+        "questions": [
+          "How should the dark theme toggle be implemented?",
+          "Are there any specific requirements or considerations for the dark theme toggle?"
+        ],
+        "assumptions": [
+          "The dark theme toggle should be a toggle switch in Settings."
+        ],
+        "confidence": "medium",
+        "confidence_note": "The issue is clear, but some implementation details are missing.",
+        "recommendation": "ready_for_human_review",
+        "recommendation_rationale": "The request is clear and well-defined, but some implementation details are missing that would require further clarification before development can proceed."
+      }
+    }
+  }
+}
