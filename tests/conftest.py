@@ -85,6 +85,9 @@ def make_issue(
 class FakeGitHubReader:
     """In-memory GitHubReader (and EvidenceReader) used by route and service tests. It only reads."""
 
+    # Every call name recorded in `calls`; all of them are reads.
+    READ_CALLS = frozenset({"get", "list", "status", "search", "timeline", "commit_pulls", "item", "token_info"})
+
     provider_name = "fake-github"
 
     def __init__(self, issues: list[IssueSnapshot] | None = None, *, auth_mode: str = "anonymous") -> None:

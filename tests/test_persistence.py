@@ -66,10 +66,10 @@ def test_schema_version_is_recorded_and_init_is_idempotent(db):
         assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
 
 
-def test_schema_version_mismatch_asks_for_a_reset(db):
+def test_a_database_newer_than_the_factory_is_refused(db):
     with db.engine.begin() as connection:
         connection.exec_driver_sql("PRAGMA user_version = 99")
-    with pytest.raises(ConfigError, match="Back up the file, then delete it"):
+    with pytest.raises(ConfigError, match="newer than this Factory version supports"):
         db.init_schema()
 
 

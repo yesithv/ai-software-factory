@@ -30,6 +30,25 @@ def _to_proposal(row: ProposalRow) -> AnalysisProposal | None:
     return proposal.model_copy(update={"analysis_status": row.analysis_status, "run_id": row.run_id})
 
 
+def snapshot_row(project_id: int, issue: IssueSnapshot) -> IssueSnapshotRow:
+    """The exact issue text an analysis or Evidence Check was based on."""
+    return IssueSnapshotRow(
+        project_id=project_id,
+        issue_number=issue.number,
+        title=issue.title,
+        body=issue.body,
+        body_hash=issue.body_hash,
+        state=issue.state,
+        labels=list(issue.labels),
+        author=issue.author,
+        url=issue.url,
+        source_id=issue.source_id,
+        gh_created_at=issue.created_at,
+        gh_updated_at=issue.updated_at,
+        retrieved_at=issue.retrieved_at,
+    )
+
+
 class SqlProposalStore:
     def __init__(self, db: Database) -> None:
         self._db = db
@@ -48,21 +67,7 @@ class SqlProposalStore:
             project_id = project_id_for(session, project_slug)
             snapshot_id = None
             if issue is not None:
-                snapshot = IssueSnapshotRow(
-                    project_id=project_id,
-                    issue_number=issue.number,
-                    title=issue.title,
-                    body=issue.body,
-                    body_hash=issue.body_hash,
-                    state=issue.state,
-                    labels=list(issue.labels),
-                    author=issue.author,
-                    url=issue.url,
-                    source_id=issue.source_id,
-                    gh_created_at=issue.created_at,
-                    gh_updated_at=issue.updated_at,
-                    retrieved_at=issue.retrieved_at,
-                )
+                snapshot = snapshot_row(project_id, issue)
                 session.add(snapshot)
                 session.flush()
                 snapshot_id = snapshot.id

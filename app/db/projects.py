@@ -14,7 +14,8 @@ from .models import ProjectRow
 log = get_logger("projects")
 
 _FIELDS = ("slug", "name", "repository", "dev_branch", "stable_branch", "stack", "description",
-           "github_project_url", "max_batch_size")
+           "github_project_url", "max_batch_size", "project_status_field", "project_approval_type_field",
+           "project_approval_decision_field")
 
 
 class ProjectConflict(InputError):

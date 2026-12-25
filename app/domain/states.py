@@ -36,6 +36,11 @@ STATE_LABELS = {
     RunState.INTERRUPTED: "Interrupted",
 }
 
+# Run kinds: a full analysis (which includes an Evidence Check) or an Evidence Check re-run on its own.
+KIND_ANALYSIS = "issue_analysis"
+KIND_EVIDENCE = "evidence_check"
+KIND_LABELS = {KIND_ANALYSIS: "Issue analysis", KIND_EVIDENCE: "Evidence check"}
+
 
 class InvalidTransition(RuntimeError):
     pass

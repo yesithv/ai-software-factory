@@ -39,7 +39,8 @@ def test_analyze_shows_structured_proposal_separated_from_the_issue(client, fake
     assert "The number of obstacles per race does not increase." in html
     assert "Should the tutorial also change?" in html
     assert "issue-analysis/v1" in html
-    assert all(call[0] in {"get", "list", "status"} for call in fake_github.calls)
+    assert all(call[0] in fake_github.READ_CALLS for call in fake_github.calls)
+    assert {"search", "timeline"} <= {call[0] for call in fake_github.calls}  # the Evidence Check ran
 
 
 def test_analysis_page_keeps_csp_rules(client):

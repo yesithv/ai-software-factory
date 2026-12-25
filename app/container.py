@@ -12,6 +12,7 @@ from .adapters.ollama import OllamaProvider
 from .adapters.tls import build_ssl_context
 from .config import Settings
 from .db.database import Database
+from .db.evidence import SqlEvidenceStore
 from .db.projects import SqlProjectRepository
 from .db.proposals import SqlProposalStore
 from .db.runs import RunRepository
@@ -19,6 +20,8 @@ from .logging_setup import get_logger
 from .ports.github import GitHubReader
 from .ports.llm import LLMProvider
 from .services.analysis_service import AnalysisService
+from .services.evidence_check_service import EvidenceCheckService
+from .services.evidence_retrieval import EvidenceLimits, EvidenceRetriever
 from .services.execution_service import ExecutionService
 from .services.health_service import HealthService
 from .services.issue_service import IssueService
@@ -46,6 +49,8 @@ class Services:
     worker: AnalysisWorker
     scheduler: AnalysisScheduler
     project_status: ProjectStatusService
+    evidence_store: SqlEvidenceStore
+    evidence: EvidenceCheckService
     graphql: ProjectReader | None = None
 
     def close(self) -> None:
@@ -92,7 +97,19 @@ def build_services(
     analysis = AnalysisService(github, llm, max_attempts=settings.llm_max_attempts)
     proposals = SqlProposalStore(db)
     runs = RunRepository(db)
-    execution = ExecutionService(analysis, runs, proposals)
+    evidence_store = SqlEvidenceStore(db)
+    retriever = EvidenceRetriever(
+        github,
+        limits=EvidenceLimits(search_terms=settings.evidence_search_terms,
+                              max_retrieved=settings.evidence_max_retrieved,
+                              max_candidates=settings.evidence_max_candidates,
+                              excerpt_chars=settings.evidence_excerpt_chars),
+        closing_references=getattr(graphql, "closing_references", None),
+    )
+    evidence = EvidenceCheckService(retriever, llm, num_ctx=settings.ollama_num_ctx,
+                                    max_attempts=settings.llm_max_attempts)
+    execution = ExecutionService(analysis, runs, proposals, evidence=evidence, evidence_store=evidence_store,
+                                 github=github)
     execution.recover_interrupted()
     worker = AnalysisWorker(execution.execute, capacity=settings.queue_capacity, autostart=settings.start_worker)
     if settings.start_worker:
@@ -112,6 +129,8 @@ def build_services(
         worker=worker,
         scheduler=AnalysisScheduler(execution, worker),
         project_status=ProjectStatusService(github, graphql),
+        evidence_store=evidence_store,
+        evidence=evidence,
         graphql=graphql,
     )
 

@@ -1,17 +1,19 @@
 """Database tables.
 
 - projects: managed repositories (configuration, seeded once from projects.json).
-- issue_snapshots: the exact issue text each analysis was based on (traceability).
+- issue_snapshots: the exact issue text each analysis or Evidence Check was based on (traceability).
 - proposals: AI analysis proposals. `analysis_status` (current/superseded) is independent from
-  `approval_status` (always "pending" in v0.1; approvals happen in GitHub).
-- runs: execution history. `state` follows app.domain.states; at most one active run per issue.
+  `approval_status` (always "pending"; approvals happen in GitHub).
+- runs: execution history. `state` follows app.domain.states; at most one active run per issue and kind.
+- evidence_checks / evidence_candidates: immutable Evidence Check records (a re-run inserts a new record);
+  SQLite triggers reject any UPDATE or DELETE.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import DDL, JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, event, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
 
@@ -54,6 +56,11 @@ class ProjectRow(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     github_project_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
     max_batch_size: Mapped[int] = mapped_column(Integer)
+    project_status_field: Mapped[str] = mapped_column(String(100), default="Status", server_default="Status")
+    project_approval_type_field: Mapped[str] = mapped_column(String(100), default="Approval Type",
+                                                             server_default="Approval Type")
+    project_approval_decision_field: Mapped[str] = mapped_column(String(100), default="Approval Decision",
+                                                                 server_default="Approval Decision")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
@@ -151,3 +158,78 @@ class RunRow(Base):
             sqlite_where=text("state IN ('queued', 'running')"),
         ),
     )
+
+
+class EvidenceCheckRow(Base):
+    __tablename__ = "evidence_checks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    issue_number: Mapped[int] = mapped_column(Integer)
+    issue_snapshot_id: Mapped[int | None] = mapped_column(ForeignKey("issue_snapshots.id"), nullable=True)
+    proposal_id: Mapped[str | None] = mapped_column(ForeignKey("proposals.id"), nullable=True)
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id"), nullable=True, index=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    status: Mapped[str] = mapped_column(String(20))
+    terms: Mapped[list] = mapped_column(JSON, default=list)
+    queries: Mapped[list] = mapped_column(JSON, default=list)
+    sources_searched: Mapped[list] = mapped_column(JSON, default=list)
+    messages: Mapped[list] = mapped_column(JSON, default=list)
+    note: Mapped[str] = mapped_column(Text, default="")
+    uncertainty: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    finished_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    retrieval_ms: Mapped[int] = mapped_column(Integer, default=0)
+    assessment_ms: Mapped[int] = mapped_column(Integer, default=0)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    dropped_for_context: Mapped[int] = mapped_column(Integer, default=0)
+    error_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    raw_model_output: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    __table_args__ = (Index("ix_evidence_checks_issue", "project_id", "issue_number", "created_at"),)
+
+
+class EvidenceCandidateRow(Base):
+    __tablename__ = "evidence_candidates"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    evidence_check_id: Mapped[int] = mapped_column(ForeignKey("evidence_checks.id"), index=True)
+    position: Mapped[int] = mapped_column(Integer)
+    number: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(10))
+    title: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(String(20))
+    state_reason: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    merged_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    url: Mapped[str] = mapped_column(String(300))
+    labels: Mapped[list] = mapped_column(JSON, default=list)
+    excerpt: Mapped[str] = mapped_column(Text, default="")
+    sources: Mapped[list] = mapped_column(JSON, default=list)
+    score: Mapped[float] = mapped_column(Float, default=0.0)
+    sent_to_model: Mapped[bool] = mapped_column(Boolean, default=False)
+    relation: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    quote_from_target: Mapped[str] = mapped_column(Text, default="")
+    quote_from_candidate: Mapped[str] = mapped_column(Text, default="")
+    validation_flags: Mapped[list] = mapped_column(JSON, default=list)
+    retrieved_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+IMMUTABLE_TABLES = ("evidence_checks", "evidence_candidates")
+
+
+def _immutability_triggers(table: str) -> list[DDL]:
+    return [
+        DDL(f"CREATE TRIGGER IF NOT EXISTS {table}_no_{action.lower()} BEFORE {action} ON {table} "
+            f"BEGIN SELECT RAISE(ABORT, '{table} records are immutable'); END")
+        for action in ("UPDATE", "DELETE")
+    ]
+
+
+for _table in (EvidenceCheckRow.__table__, EvidenceCandidateRow.__table__):
+    for _ddl in _immutability_triggers(_table.name):
+        event.listen(_table, "after_create", _ddl)

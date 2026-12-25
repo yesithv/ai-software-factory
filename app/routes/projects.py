@@ -7,7 +7,7 @@ from ..config import HARD_MAX_BATCH_SIZE
 from ..container import services
 from ..db.projects import ProjectConflict
 from ..schemas.project import ProjectConfig
-from ..services.project_service import FORM_FIELDS, form_errors, slugify
+from ..services.project_service import BOARD_FIELDS, FORM_FIELDS, form_errors, slugify
 from ._helpers import ACTIVE_PROJECT_KEY, safe_next_url
 
 bp = Blueprint("projects", __name__, url_prefix="/projects")
@@ -49,7 +49,7 @@ def edit(slug: str):
         return _render_form(values, {}, project=existing)
     values = _form_values()
     values["slug"] = existing.slug
-    project, errors = _validate(values)
+    project, errors = _validate(values, existing=existing)
     if project is not None:
         try:
             services().projects.update(slug, project)
@@ -75,8 +75,12 @@ def _form_values() -> dict[str, str]:
     return {name: request.form.get(name, "").strip() for name in FORM_FIELDS}
 
 
-def _validate(values: dict[str, str]) -> tuple[ProjectConfig | None, dict[str, str]]:
-    data = {**values, "github_project_url": values["github_project_url"] or None, "stack": values["stack"] or "generic"}
+def _validate(values: dict[str, str], *,
+              existing: ProjectConfig | None = None) -> tuple[ProjectConfig | None, dict[str, str]]:
+    # GitHub Project field names are edited in Settings, so keep the stored ones when the project form is saved.
+    board_fields = {name: getattr(existing, name) for name in BOARD_FIELDS} if existing else {}
+    data = {**board_fields, **values, "github_project_url": values["github_project_url"] or None,
+            "stack": values["stack"] or "generic"}
     try:
         return ProjectConfig.model_validate(data), {}
     except ValidationError as exc:

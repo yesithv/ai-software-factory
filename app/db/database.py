@@ -1,8 +1,9 @@
-"""Engine, sessions and schema initialization for the local SQLite database."""
+"""Engine, sessions, schema creation and migrations for the local SQLite database."""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Iterator
 
 from sqlalchemy import create_engine, event, inspect
@@ -11,12 +12,13 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from ..config import ConfigError
 from ..logging_setup import get_logger
+from .migrations import LATEST_VERSION, apply_migrations, backup_database
 from .models import Base
 
 log = get_logger("db")
 
-# Increase when the table layout changes. v0.1 has no migrations: a mismatch asks for a reset.
-SCHEMA_VERSION = 1
+# Increase together with a new step in app/db/migrations.py.
+SCHEMA_VERSION = LATEST_VERSION
 
 
 def _apply_pragmas(dbapi_connection, _record) -> None:
@@ -47,20 +49,36 @@ class Database:
         with self._sessions() as session, session.begin():
             yield session
 
-    def init_schema(self) -> None:
-        with self.engine.begin() as connection:
+    def init_schema(self) -> Path | None:
+        """Create a new database or migrate an existing one. Returns the backup file when a migration ran."""
+        with self.engine.connect() as connection:
             version = connection.exec_driver_sql("PRAGMA user_version").scalar() or 0
             has_tables = bool(inspect(connection).get_table_names())
-            if has_tables and version != SCHEMA_VERSION:
-                raise ConfigError(
-                    f"The database at {self.location} uses schema version {version}, but this Factory version "
-                    f"expects version {SCHEMA_VERSION}. Back up the file, then delete it to let the Factory create "
-                    "a new one (stored analyses and execution history will be lost)."
-                )
+        if has_tables and version > SCHEMA_VERSION:
+            raise ConfigError(
+                f"The database at {self.location} uses schema version {version}, which is newer than this Factory "
+                f"version supports ({SCHEMA_VERSION}). Update the Factory, or restore a backup from the backups "
+                "folder next to the database."
+            )
+        if has_tables and version < 1:
+            raise ConfigError(f"The database at {self.location} has no schema version, so it cannot be migrated "
+                              "safely. Move it aside to let the Factory create a new one.")
+        backup = None
+        if has_tables and version < SCHEMA_VERSION:
+            path = Path(self.location)
+            if path.is_file():
+                backup = backup_database(path, version)
+                log.info("Backed up the database to %s before migrating it", backup)
+            with self.engine.begin() as connection:
+                apply_migrations(connection, version)
+                connection.exec_driver_sql(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            log.info("Migrated database schema from version %d to %d", version, SCHEMA_VERSION)
+        with self.engine.begin() as connection:
             Base.metadata.create_all(connection)
             if not has_tables:
                 connection.exec_driver_sql(f"PRAGMA user_version = {SCHEMA_VERSION}")
                 log.info("Created database schema version %d at %s", SCHEMA_VERSION, self.location)
+        return backup
 
     def dispose(self) -> None:
         self.engine.dispose()

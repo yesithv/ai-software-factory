@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from ..db.runs import DuplicateRunError, RunRecord
 from ..domain.errors import InputError
+from ..domain.states import KIND_ANALYSIS, KIND_EVIDENCE
 from ..logging_setup import get_logger
 from ..schemas.issue import IssueSnapshot
 from ..schemas.project import ProjectConfig
@@ -36,6 +37,21 @@ class AnalysisScheduler:
         """Queue one analysis. Raises DuplicateRunError if the issue already has an active run."""
         self._ensure_capacity(1)
         run = self._execution.create_run(project, number, trigger="manual", issue_title=issue_title)
+        self._submit(run, project)
+        return run
+
+    def request_evidence_check(self, project: ProjectConfig, number: int, *,
+                               issue_title: str | None = None) -> RunRecord:
+        """Queue an Evidence Check on its own (stages 2-5). Raises DuplicateRunError while one is active, and
+        while a full analysis is active, because the analysis already includes an Evidence Check."""
+        active = self._execution.active_run(project, number, kind=KIND_ANALYSIS)
+        if active is not None:
+            raise DuplicateRunError(
+                f"Issue #{number} already has an analysis in progress (execution #{active.id}); it includes "
+                "an Evidence Check.")
+        self._ensure_capacity(1)
+        run = self._execution.create_run(project, number, trigger="manual", issue_title=issue_title,
+                                         kind=KIND_EVIDENCE)
         self._submit(run, project)
         return run
 

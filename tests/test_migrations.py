@@ -1,0 +1,174 @@
+"""Schema migration v1 -> v2 (Slice 6, Part E) against a database created by the v0.1.0 code."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+from sqlalchemy.exc import DatabaseError
+
+from app import create_app
+from app.config import Settings
+from app.db.database import SCHEMA_VERSION, Database
+from app.db.evidence import SqlEvidenceStore
+from app.db.migrations import migrate_1_to_2
+from app.db.projects import SqlProjectRepository
+from app.db.proposals import SqlProposalStore
+from app.schemas.evidence import EvidenceCandidate, EvidenceCheck
+from tests.conftest import FakeGitHubReader, FakeLLMProvider, make_issue
+
+FIXTURE = Path(__file__).parent / "fixtures" / "db" / "factory_v0.1.sql"
+TABLES = ("projects", "issue_snapshots", "proposals", "runs")
+NOW = datetime(2026, 12, 25, tzinfo=timezone.utc)
+
+
+def v01_database(folder: Path) -> Path:
+    path = folder / "factory.db"
+    connection = sqlite3.connect(path)
+    connection.executescript(FIXTURE.read_text(encoding="utf-8"))
+    connection.close()
+    return path
+
+
+def snapshot(path: Path) -> dict:
+    connection = sqlite3.connect(path)
+    try:
+        return {
+            "version": connection.execute("PRAGMA user_version").fetchone()[0],
+            "counts": {t: connection.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in TABLES},
+            "proposals": connection.execute("SELECT id, payload, raw_output, analysis_status FROM proposals "
+                                            "ORDER BY id").fetchall(),
+            "runs": connection.execute("SELECT * FROM runs ORDER BY id").fetchall(),
+            "snapshots": connection.execute("SELECT * FROM issue_snapshots ORDER BY id").fetchall(),
+            "tables": {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")},
+        }
+    finally:
+        connection.close()
+
+
+@pytest.fixture
+def migrated(tmp_path):
+    path = v01_database(tmp_path)
+    before = snapshot(path)
+    db = Database(f"sqlite:///{path.as_posix()}")
+    backup = db.init_schema()
+    yield path, db, before, backup
+    db.dispose()
+
+
+def test_fixture_is_a_v01_database():
+    connection = sqlite3.connect(":memory:")
+    connection.executescript(FIXTURE.read_text(encoding="utf-8"))
+    assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert connection.execute("SELECT count(*) FROM proposals").fetchone()[0] == 3
+
+
+def test_migration_preserves_every_v01_row_and_backs_up_first(migrated):
+    path, db, before, backup = migrated
+    after = snapshot(path)
+    assert before["version"] == 1 and after["version"] == SCHEMA_VERSION == 2
+    assert after["counts"] == before["counts"] == {"projects": 2, "issue_snapshots": 3, "proposals": 3, "runs": 5}
+    assert after["proposals"] == before["proposals"]  # payloads byte-for-byte identical
+    assert after["runs"] == before["runs"] and after["snapshots"] == before["snapshots"]
+    assert {"evidence_checks", "evidence_candidates"} <= after["tables"]
+    assert backup is not None and backup.parent == path.parent / "backups" and backup.name.startswith("factory.v1.")
+    copy = snapshot(backup)
+    assert copy["version"] == 1 and copy["counts"] == before["counts"] and copy["proposals"] == before["proposals"]
+
+
+def test_projects_get_default_field_names(migrated):
+    _, db, _, _ = migrated
+    project = SqlProjectRepository(db).get("run-for-win")
+    assert (project.project_status_field, project.project_approval_type_field,
+            project.project_approval_decision_field) == ("Status", "Approval Type", "Approval Decision")
+
+
+def test_migration_is_idempotent_and_runs_once(migrated):
+    path, db, _, _ = migrated
+    assert db.init_schema() is None  # nothing to migrate, no second backup
+    assert len(list((path.parent / "backups").iterdir())) == 1
+    assert snapshot(path)["version"] == SCHEMA_VERSION
+
+
+def test_an_interrupted_migration_is_completed_at_the_next_start(tmp_path):
+    path = v01_database(tmp_path)
+    db = Database(f"sqlite:///{path.as_posix()}")
+    with db.engine.begin() as connection:
+        migrate_1_to_2(connection)  # steps applied, but user_version still 1 (as if the process had stopped)
+    assert snapshot(path)["version"] == 1
+    db.init_schema()
+    assert snapshot(path)["version"] == SCHEMA_VERSION
+    with db.engine.connect() as connection:
+        columns = [row[1] for row in connection.exec_driver_sql("PRAGMA table_info(projects)")]
+    assert columns.count("project_status_field") == 1
+    db.dispose()
+
+
+def test_old_proposals_still_load_unchanged(migrated):
+    _, db, before, _ = migrated
+    store = SqlProposalStore(db)
+    current = store.latest("run-for-win", 84)
+    assert current.prompt_version == "issue-analysis/v1" and current.constraint_conflicts
+    history = store.history("run-for-win", 84)
+    assert [p.is_current for p in history] == [True, False]  # the current proposal first, then the superseded one
+    assert {p.proposal_id for p in history} <= {row[0] for row in before["proposals"]}
+    synthetic = store.latest("synthetic", 204)
+    assert [ref.number for ref in synthetic.duplicate_candidates] == [203]
+
+
+def test_old_proposals_render_with_their_original_related_work(migrated, tmp_path):
+    path, db, _, _ = migrated
+    db.dispose()
+    settings = Settings(instance_path=tmp_path / "instance", projects_file=tmp_path / "none.json",
+                        database_url=f"sqlite:///{path.as_posix()}", secret_key="k", start_worker=False, testing=True)
+    github = FakeGitHubReader([make_issue(204, "Add a dark theme to Settings",
+                                          "Please add a dark theme toggle in Settings. The rest of the app can stay "
+                                          "light for now.", repository="example/synthetic-app")])
+    app = create_app(settings, github_reader=github, llm_provider=FakeLLMProvider())
+    try:
+        client = app.test_client()
+        client.post("/projects/activate", data={"slug": "synthetic", "csrf_token": _csrf(client)})
+        html = client.get("/issues/204").get_data(as_text=True)
+        assert "Add a dark theme toggle in Settings, allowing the rest of the app to stay light for now." in html
+        assert "Possible duplicates" in html and "#203" in html
+    finally:
+        app.extensions["factory"].close()
+
+
+def _csrf(client) -> str:
+    from tests.conftest import set_csrf
+    return set_csrf(client)
+
+
+# ---------------------------------------------------------------- Evidence Check records
+
+
+def evidence_check(**updates) -> EvidenceCheck:
+    candidate = EvidenceCandidate(number=79, kind="pr", title="Fix power-ups", state="closed", merged_at=NOW,
+                                  url="https://github.com/yesithv/lego-custom-character/pull/79", sources=["timeline"],
+                                  retrieved_at=NOW, sent_to_model=True, relation="possibly_resolved_by",
+                                  reason="Merged fix.", validation_flags=[])
+    data = dict(project_slug="run-for-win", repository="yesithv/lego-custom-character", issue_number=78,
+                status="complete", candidates=[candidate], started_at=NOW, finished_at=NOW)
+    return EvidenceCheck(**{**data, **updates})
+
+
+def test_evidence_checks_are_immutable_and_a_rerun_adds_a_record(migrated):
+    _, db, _, _ = migrated
+    store = SqlEvidenceStore(db)
+    issue = make_issue(78, "Comodines distintos", "Body", repository="yesithv/lego-custom-character", state="closed")
+    first = store.save("run-for-win", evidence_check(), issue=issue)
+    second = store.save("run-for-win", evidence_check(status="partial", error_code="LLM_UNAVAILABLE"), issue=issue)
+    assert second.id > first.id
+    assert store.latest("run-for-win", 78).id == second.id
+    assert [s.id for s in store.history("run-for-win", 78)] == [second.id, first.id]
+    loaded = store.get("run-for-win", first.id)
+    assert loaded.candidates[0].relation == "possibly_resolved_by" and loaded.candidates[0].is_merged_pr
+    for statement in ("UPDATE evidence_checks SET status = 'failed'", "DELETE FROM evidence_checks",
+                      "UPDATE evidence_candidates SET relation = 'not_related'", "DELETE FROM evidence_candidates"):
+        with pytest.raises(DatabaseError, match="immutable"):
+            with db.engine.begin() as connection:
+                connection.exec_driver_sql(statement)
+    assert store.get("run-for-win", first.id).status == "complete"

@@ -19,6 +19,8 @@ from ..schemas.project import ProjectConfig
 
 FORM_FIELDS = ("name", "slug", "repository", "dev_branch", "stable_branch", "stack", "description",
                "github_project_url", "max_batch_size")
+# GitHub Project single-select field names (edited in Settings).
+BOARD_FIELDS = ("project_status_field", "project_approval_type_field", "project_approval_decision_field")
 
 _GENERIC_FIELD_MESSAGES = {
     "name": "Enter a project name of up to 80 characters.",

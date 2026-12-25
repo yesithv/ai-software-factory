@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..domain.errors import ErrorInfo, FactoryError, error_info
-from ..domain.states import ACTIVE_STATES, STATE_LABELS, RunState, ensure_transition
+from ..domain.states import ACTIVE_STATES, KIND_ANALYSIS, KIND_LABELS, STATE_LABELS, RunState, ensure_transition
 from ..logging_setup import get_logger
 from .database import Database
 from .models import ProjectRow, RunRow, utcnow
@@ -71,6 +71,14 @@ class RunRecord:
     @property
     def trigger_label(self) -> str:
         return TRIGGER_LABELS.get(self.trigger, self.trigger.capitalize())
+
+    @property
+    def kind_label(self) -> str:
+        return KIND_LABELS.get(self.kind, self.kind.replace("_", " ").capitalize())
+
+    @property
+    def is_analysis(self) -> bool:
+        return self.kind == KIND_ANALYSIS
 
     @property
     def is_active(self) -> bool:
@@ -172,8 +180,9 @@ class RunRepository:
                 session.flush()
                 return _record(row, session.get(ProjectRow, project_id))
         except IntegrityError as exc:
+            what = "an analysis" if kind == KIND_ANALYSIS else "an Evidence Check"
             raise DuplicateRunError(
-                f"Issue #{issue_number} already has an analysis in progress.", detail="active run exists"
+                f"Issue #{issue_number} already has {what} in progress.", detail="active run exists"
             ) from exc
 
     def start(self, run_id: int) -> RunRecord:
@@ -186,7 +195,7 @@ class RunRepository:
             if row is not None and row.state == RunState.RUNNING.value:
                 row.progress = message[:200]
 
-    def succeed(self, run_id: int, *, proposal_id: str, attempts: int, warnings_count: int,
+    def succeed(self, run_id: int, *, proposal_id: str | None, attempts: int, warnings_count: int,
                 issue_title: str | None = None) -> RunRecord:
         values = {"proposal_id": proposal_id, "attempts": attempts, "warnings_count": warnings_count, "progress": None}
         if issue_title:
@@ -249,16 +258,18 @@ class RunRepository:
         with self._db.session() as session:
             return session.scalar(query) or 0
 
-    def latest_for_issue(self, project_slug: str, issue_number: int) -> RunRecord | None:
+    def latest_for_issue(self, project_slug: str, issue_number: int, *, kind: str | None = None) -> RunRecord | None:
         query = self._filtered(self._query(), project_slug, None).where(RunRow.issue_number == issue_number)
+        if kind is not None:
+            query = query.where(RunRow.kind == kind)
         with self._db.session() as session:
             result = session.execute(query.order_by(RunRow.id.desc()).limit(1)).first()
             return _record(*result) if result else None
 
-    def active_by_issue(self, project_slug: str) -> dict[int, RunRecord]:
-        """Queued or running analyses of a project, keyed by issue number."""
+    def active_by_issue(self, project_slug: str, *, kind: str | None = None) -> dict[int, RunRecord]:
+        """Queued or running runs of a project (optionally of one kind), keyed by issue number."""
         runs = self.list(project_slug=project_slug, states=set(ACTIVE_STATES), limit=500)
-        return {run.issue_number: run for run in runs}
+        return {run.issue_number: run for run in reversed(runs) if kind is None or run.kind == kind}
 
     def queue_positions(self) -> dict[int, int]:
         """Position (1 = next) of every queued run. The worker processes runs in id order."""

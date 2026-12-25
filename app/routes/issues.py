@@ -5,7 +5,7 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from ..container import services
 from ..db.runs import DuplicateRunError
 from ..domain.errors import FactoryError
-from ..domain.states import RunState
+from ..domain.states import KIND_ANALYSIS, RunState
 from ..services.issue_service import build_rows
 from ._helpers import active_project
 
@@ -41,7 +41,7 @@ def index():
     analysis_key = request.args.get("analysis", "")
     if analysis_key not in ANALYSIS_FILTERS:
         analysis_key = ""
-    active = svc.runs.active_by_issue(project.slug)
+    active = svc.runs.active_by_issue(project.slug, kind=KIND_ANALYSIS)
     rows = build_rows(view.issues, svc.proposals.latest_by_issue(project.slug), active)
     if analysis_key:
         rows = [row for row in rows if row.analysis_key == analysis_key]
@@ -88,7 +88,7 @@ def _render_detail(number: int, *, proposal_id: str | None):
         if shown is None or shown.issue_number != number:
             abort(404)
     history = svc.proposals.history(project.slug, number)
-    last_run = svc.runs.latest_for_issue(project.slug, number)
+    last_run = svc.runs.latest_for_issue(project.slug, number, kind=KIND_ANALYSIS)
     failed_run = completed_run = active_run = None
     queue_position = None
     if last_run and last_run.is_active:
