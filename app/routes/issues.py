@@ -5,7 +5,7 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from ..container import services
 from ..db.runs import DuplicateRunError
 from ..domain.errors import FactoryError
-from ..domain.states import KIND_ANALYSIS, RunState
+from ..domain.states import KIND_ANALYSIS, KIND_EVIDENCE, RunState
 from ..services.issue_service import build_rows
 from ._helpers import active_project
 
@@ -17,6 +17,12 @@ ANALYSIS_FILTERS = {
     "pending": "New or changed since analysis",
     "analyzed": "Analyzed and up to date",
     "active": "Analysis in progress",
+}
+EVIDENCE_FILTERS = {
+    "": "Any",
+    "candidates": "Has candidates",
+    "duplicates": "Possible duplicates",
+    "resolved": "Possibly resolved work",
 }
 
 
@@ -41,10 +47,16 @@ def index():
     analysis_key = request.args.get("analysis", "")
     if analysis_key not in ANALYSIS_FILTERS:
         analysis_key = ""
+    evidence_key = request.args.get("evidence", "")
+    if evidence_key not in EVIDENCE_FILTERS:
+        evidence_key = ""
     active = svc.runs.active_by_issue(project.slug, kind=KIND_ANALYSIS)
-    rows = build_rows(view.issues, svc.proposals.latest_by_issue(project.slug), active)
+    rows = build_rows(view.issues, svc.proposals.latest_by_issue(project.slug), active,
+                      svc.evidence_store.latest_by_issue(project.slug))
     if analysis_key:
         rows = [row for row in rows if row.analysis_key == analysis_key]
+    if evidence_key:
+        rows = [row for row in rows if row.matches_evidence(evidence_key)]
     selected: list[int] = []
     if request.args.get("select") == "pending":
         selected = [row.issue.number for row in rows if row.analysis_key == "pending"][: project.max_batch_size]
@@ -55,6 +67,9 @@ def index():
         rows=rows,
         analysis_key=analysis_key,
         analysis_filters=ANALYSIS_FILTERS,
+        evidence_key=evidence_key,
+        evidence_filters=EVIDENCE_FILTERS,
+        project_statuses=svc.project_status.list_statuses(project),
         selected=selected,
         positions=svc.runs.queue_positions() if active else {},
     )
@@ -70,7 +85,12 @@ def proposal(number: int, proposal_id: str):
     return _render_detail(number, proposal_id=proposal_id)
 
 
-def _render_detail(number: int, *, proposal_id: str | None):
+@bp.get("/<int:number>/evidence/<int:check_id>")
+def evidence(number: int, check_id: int):
+    return _render_detail(number, proposal_id=None, evidence_id=check_id)
+
+
+def _render_detail(number: int, *, proposal_id: str | None, evidence_id: int | None = None):
     project = active_project()
     if project is None:
         return render_template("issue_detail.html", project=None, issue=None, error=None, number=number), 404
@@ -101,6 +121,21 @@ def _render_detail(number: int, *, proposal_id: str | None):
     elif (last_run and last_run.state == RunState.SUCCEEDED and proposal_id is None
           and request.args.get("run", type=int) == last_run.id):
         completed_run = last_run
+
+    evidence_history = svc.evidence_store.history(project.slug, number)
+    latest_evidence_id = evidence_history[0].id if evidence_history else None
+    if evidence_id is None:
+        shown_evidence = svc.evidence_store.latest(project.slug, number)
+    else:
+        shown_evidence = svc.evidence_store.get(project.slug, evidence_id)
+        if shown_evidence is None or shown_evidence.issue_number != number:
+            abort(404)
+    evidence_run = svc.runs.latest_for_issue(project.slug, number, kind=KIND_EVIDENCE)
+    evidence_active = evidence_run if evidence_run and evidence_run.is_active else None
+    evidence_failed = None
+    if (evidence_run and evidence_run.state in ATTENTION_STATES and evidence_id is None
+            and (not evidence_history or evidence_run.queued_at > evidence_history[0].created_at)):
+        evidence_failed = evidence_run
     return render_template(
         "issue_detail.html",
         project=project,
@@ -115,7 +150,34 @@ def _render_detail(number: int, *, proposal_id: str | None):
         queue_position=queue_position,
         outdated=bool(shown and shown.is_outdated_for(issue.body_hash)),
         model=svc.analysis.model,
+        evidence=shown_evidence,
+        evidence_history=evidence_history,
+        latest_evidence_id=latest_evidence_id,
+        evidence_run=evidence_active,
+        evidence_queue_position=svc.runs.queue_positions().get(evidence_active.id) if evidence_active else None,
+        evidence_failed_run=evidence_failed,
+        project_status=svc.project_status.issue_status(project, number),
     )
+
+
+@bp.post("/<int:number>/evidence")
+def rerun_evidence(number: int):
+    project = active_project()
+    if project is None:
+        flash("Add a project before running an Evidence Check.", "error")
+        return redirect(url_for("projects.index"))
+    svc = services()
+    try:
+        run = svc.scheduler.request_evidence_check(project, number)
+    except DuplicateRunError as exc:
+        flash(f"{exc.message} Its progress is shown below.", "info")
+        return redirect(url_for("issues.detail", number=number, _anchor="evidence"))
+    except FactoryError as exc:
+        flash(_error_text(exc), "error")
+        return redirect(url_for("issues.detail", number=number, _anchor="evidence"))
+    flash(f"Evidence Check of issue #{number} queued as execution #{run.id}. This page updates when it finishes.",
+          "success")
+    return redirect(url_for("issues.detail", number=number, _anchor="evidence"))
 
 
 @bp.post("/<int:number>/analyze")

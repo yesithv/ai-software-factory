@@ -374,13 +374,13 @@ def test_dashboard_counts_issues_waiting_for_analysis_and_runs_in_progress(clien
     assert 'href="/issues/?analysis=pending&amp;select=pending"' in html
     assert "Background worker</strong> — Stopped" in html
     assert stat(html, "Need analysis (new or changed)") == 3
-    assert stat(html, "Analyses in progress") == 0
+    assert stat(html, "Executions in progress") == 0
 
     analyze(client, 84)
     analyze(client, 86, wait=False)
     html = text(client.get("/"))
     assert stat(html, "Need analysis (new or changed)") == 1
-    assert stat(html, "Analyses in progress") == 1
+    assert stat(html, "Executions in progress") == 1
     assert 'href="/executions/2"' in html
 
 

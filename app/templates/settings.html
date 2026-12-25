@@ -19,7 +19,7 @@
       </dd></div>
       <div><dt>Request timeout</dt><dd>{{ settings.github_timeout_s|round(1) }} seconds</dd></div>
       <div><dt>Issue list cache</dt><dd>{{ settings.issue_cache_ttl_s }} seconds</dd></div>
-      <div><dt>Write operations</dt><dd>{{ ui.badge("Disabled in v0.1", "neutral") }}</dd></div>
+      <div><dt>Write operations</dt><dd>{{ ui.badge("Never", "neutral") }} <span class="muted small">The Factory only reads from GitHub</span></dd></div>
     </dl>
     <form method="post" action="{{ url_for('settings.test_github') }}" data-disable-on-submit>
       {{ ui.csrf_field() }}
@@ -27,7 +27,7 @@
     </form>
     <details class="help">
       <summary>How to configure a GitHub token</summary>
-      <p>Create a fine-grained personal access token with read-only permissions (<em>Issues: Read</em> and <em>Metadata: Read</em>) for the repositories you manage. Set it as <code>GITHUB_TOKEN</code> in your <code>.env</code> file and restart the Factory. The token is kept in memory only and is never stored in the database or logs.</p>
+      <p>Create a <strong>classic</strong> personal access token with only the <code>read:project</code> scope. It can read public repositories and the GitHub Project status; fine-grained tokens cannot read Projects owned by a user account. Set it as <code>GITHUB_TOKEN</code> in your <code>.env</code> file and restart the Factory. The token is kept in memory only and is never stored in the database, logs or pages. The Factory never writes to GitHub, whatever the token allows.</p>
     </details>
   </section>
 
@@ -64,6 +64,56 @@
     {% else %}
     <p class="muted">No active project.</p>
     {% endif %}
+  </section>
+
+  <section class="card" aria-labelledby="github-project-settings" id="github-project-settings">
+    <div class="card-header"><h2>GitHub Project (read-only)</h2>{{ ui.badge("Status shown, never changed", "neutral") }}</div>
+    {% if project %}
+    {% set board = project.board %}
+    <form method="post" action="{{ url_for('settings.save_github_project') }}" class="form-stack" data-disable-on-submit novalidate>
+      {{ ui.csrf_field() }}
+      {% for name, label, help in [
+        ("github_project_url", "GitHub Project URL", "For example https://github.com/users/<login>/projects/<number>. The owner and number are read from it."),
+        ("project_status_field", "Status field", "Single-select field with the workflow status."),
+        ("project_approval_type_field", "Approval Type field", "Single-select field with the kind of approval requested."),
+        ("project_approval_decision_field", "Approval Decision field", "Single-select field with the owner's decision."),
+      ] %}
+      <div class="field{{ ' has-error' if board_errors.get(name) else '' }}">
+        <label for="{{ name }}">{{ label }}</label>
+        <input id="{{ name }}" name="{{ name }}" type="{{ 'url' if name == 'github_project_url' else 'text' }}" value="{{ board_values.get(name, '') }}" spellcheck="false" autocomplete="off"{% if board_errors.get(name) %} aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}>
+        {% if board_errors.get(name) %}<p class="field-error" id="{{ name }}-error">{{ board_errors[name] }}</p>{% else %}<p class="field-help">{{ help }}</p>{% endif %}
+      </div>
+      {% endfor %}
+      <button class="btn btn-primary btn-small" type="submit" data-busy-text="Saving…">Save GitHub Project settings</button>
+    </form>
+    <dl class="meta-list meta-compact">
+      <div><dt>Owner type</dt><dd>{% if board %}{{ "User" if board.owner_type == "user" else "Organization" }}{% else %}<span class="muted">Not configured</span>{% endif %}</dd></div>
+      <div><dt>Owner login</dt><dd>{% if board %}<code>{{ board.owner_login }}</code>{% else %}<span class="muted">Not configured</span>{% endif %}</dd></div>
+      <div><dt>Project number</dt><dd>{% if board %}{{ board.number }}{% else %}<span class="muted">Not configured</span>{% endif %}</dd></div>
+      <div><dt>Status cache</dt><dd>5 minutes</dd></div>
+    </dl>
+    <form method="post" action="{{ url_for('settings.test_github_project') }}" data-disable-on-submit>
+      {{ ui.csrf_field() }}
+      <button class="btn btn-secondary" type="submit" data-busy-text="Testing GitHub Project access…">Test GitHub Project access</button>
+    </form>
+    <p class="muted small">The test shows the token type and its scopes (never the token itself) and checks that the configured fields exist.</p>
+    {% else %}
+    <p class="muted">No active project.</p>
+    {% endif %}
+  </section>
+
+  <section class="card" aria-labelledby="evidence-settings">
+    <div class="card-header"><h2 id="evidence-settings">Evidence check</h2></div>
+    <dl class="meta-list">
+      <div><dt>Search terms per issue</dt><dd>{{ settings.evidence_search_terms }} <span class="muted small"><code>EVIDENCE_SEARCH_TERMS</code></span></dd></div>
+      <div><dt>Candidates kept</dt><dd>{{ settings.evidence_max_retrieved }} <span class="muted small"><code>EVIDENCE_MAX_RETRIEVED</code></span></dd></div>
+      <div><dt>Candidates assessed by the model</dt><dd>{{ settings.evidence_max_candidates }} <span class="muted small"><code>EVIDENCE_MAX_CANDIDATES</code></span></dd></div>
+      <div><dt>Excerpt length</dt><dd>{{ settings.evidence_excerpt_chars }} characters</dd></div>
+      <div><dt>Search cache</dt><dd>{{ settings.evidence_cache_ttl_s }} seconds <span class="muted small"><code>EVIDENCE_CACHE_TTL_SECONDS</code></span></dd></div>
+      <div><dt>Search pacing</dt><dd>{{ search_rate }} searches per minute</dd></div>
+      <div><dt>Model context window</dt><dd>{{ settings.ollama_num_ctx }} tokens <span class="muted small"><code>OLLAMA_NUM_CTX</code></span></dd></div>
+    </dl>
+    <p class="muted small">These limits come from the <code>.env</code> file and apply after a restart.</p>
   </section>
 
   <section class="card" aria-labelledby="factory-settings">

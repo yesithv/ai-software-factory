@@ -9,6 +9,7 @@ from ..domain.errors import FactoryError
 from ..logging_setup import get_logger
 from ..ports.github import GitHubReader
 from ..schemas.analysis import AnalysisProposal
+from ..schemas.evidence import EvidenceCheck
 from ..schemas.issue import IssueListResult, IssueSnapshot
 from ..schemas.project import ProjectConfig
 
@@ -20,11 +21,12 @@ log = get_logger("issues")
 
 @dataclass(frozen=True)
 class IssueRow:
-    """An open issue together with its latest AI proposal and any analysis in progress."""
+    """An open issue together with its latest AI proposal, Evidence Check and any analysis in progress."""
 
     issue: IssueSnapshot
     proposal: AnalysisProposal | None = None
     active_run: RunRecord | None = None
+    evidence: EvidenceCheck | None = None
 
     @property
     def outdated(self) -> bool:
@@ -41,10 +43,22 @@ class IssueRow:
             return "active"
         return "pending" if self.needs_analysis else "analyzed"
 
+    def matches_evidence(self, key: str) -> bool:
+        if self.evidence is None:
+            return False
+        if key == "duplicates":
+            return self.evidence.has_possible_duplicates
+        if key == "resolved":
+            return self.evidence.has_possible_resolution
+        return self.evidence.has_candidates
+
 
 def build_rows(issues: list[IssueSnapshot], proposals: dict[int, AnalysisProposal],
-               active_runs: dict[int, RunRecord]) -> list[IssueRow]:
-    return [IssueRow(issue, proposals.get(issue.number), active_runs.get(issue.number)) for issue in issues]
+               active_runs: dict[int, RunRecord],
+               evidence: dict[int, EvidenceCheck] | None = None) -> list[IssueRow]:
+    evidence = evidence or {}
+    return [IssueRow(issue, proposals.get(issue.number), active_runs.get(issue.number), evidence.get(issue.number))
+            for issue in issues]
 
 
 @dataclass

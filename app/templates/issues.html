@@ -38,9 +38,15 @@
       {% for key, text in analysis_filters.items() %}<option value="{{ key }}"{% if key == analysis_key %} selected{% endif %}>{{ text }}</option>{% endfor %}
     </select>
   </div>
+  <div class="field">
+    <label for="evidence">Evidence check</label>
+    <select id="evidence" name="evidence">
+      {% for key, text in evidence_filters.items() %}<option value="{{ key }}"{% if key == evidence_key %} selected{% endif %}>{{ text }}</option>{% endfor %}
+    </select>
+  </div>
   <div class="field field-actions">
     <button class="btn btn-primary" type="submit">{{ ui.icon("search") }}<span>Apply filters</span></button>
-    {% if view.query or view.label or analysis_key %}<a class="btn btn-ghost" href="{{ url_for('issues.index') }}">Clear</a>{% endif %}
+    {% if view.query or view.label or analysis_key or evidence_key %}<a class="btn btn-ghost" href="{{ url_for('issues.index') }}">Clear</a>{% endif %}
   </div>
 </form>
 
@@ -52,10 +58,14 @@
 
 {{ ui.run_finished_notice() }}
 
+{% if not project_statuses.available %}
+<div class="banner banner-info" role="status">{{ ui.icon("info") }}<p><strong>GitHub Project status:</strong> {{ project_statuses.view.message }}</p></div>
+{% endif %}
+
 {% if not rows %}
   {% if view.total == 0 %}
     {% call ui.empty_state("No open issues", "This repository has no open issues right now.") %}{% endcall %}
-  {% elif analysis_key == "pending" and not view.query and not view.label %}
+  {% elif analysis_key == "pending" and not view.query and not view.label and not evidence_key %}
     {% call ui.empty_state("Every open issue is analyzed", "All open issues have an up-to-date AI proposal or an analysis in progress.") %}
       <p><a class="btn btn-secondary" href="{{ url_for('issues.index') }}">Show all issues</a></p>
     {% endcall %}
@@ -79,15 +89,16 @@
   </div>
 
   <div class="table-wrap">
-    <table class="table table-responsive">
+    <table class="table table-responsive table-stack-md">
       <caption class="visually-hidden">Open issues</caption>
       <thead>
         <tr>
           <th scope="col" class="cell-select"><span class="visually-hidden">Select for batch analysis</span></th>
           <th scope="col">Issue</th>
           <th scope="col">Labels</th>
-          <th scope="col">State</th>
+          <th scope="col">Project status</th>
           <th scope="col">AI analysis</th>
+          <th scope="col">Evidence check</th>
           <th scope="col">Last updated</th>
           <th scope="col"><span class="visually-hidden">Links</span></th>
         </tr>
@@ -103,7 +114,12 @@
             <a class="issue-link" href="{{ url_for('issues.detail', number=issue.number) }}"><span class="issue-number">#{{ issue.number }}</span> {{ issue.title }}</a>
           </td>
           <td data-label="Labels">{% if issue.labels %}{{ ui.label_chips(issue.labels) }}{% else %}<span class="muted">None</span>{% endif %}</td>
-          <td data-label="State">{{ ui.badge(issue.state|capitalize, "success" if issue.state == "open" else "neutral") }}</td>
+          <td data-label="Project status">
+            {%- set ps = project_statuses.for_issue(issue.number) -%}
+            {%- if ps.state == "ok" %}{{ ui.badge(ps.status or "No status", "info" if ps.status else "neutral") }}{% if ps.approval_decision %} <span class="muted small cell-sub">Decision: {{ ps.approval_decision }}</span>{% endif %}
+            {%- elif ps.state == "not_in_project" %}<span class="muted">Not in project</span>
+            {%- else %}<span class="muted">—</span>{% endif -%}
+          </td>
           <td data-label="AI analysis">
             {% set proposal = row.proposal %}
             {% if row.active_run %}{{ ui.run_status_inline(row.active_run, positions.get(row.active_run.id)) }}
@@ -113,6 +129,17 @@
               {% else %}<a href="{{ url_for('issues.detail', number=issue.number, _anchor='analysis') }}">{{ ui.badge(proposal.recommendation_label, "ai", "AI proposal, pending approval") }}</a>{% endif %}
               <span class="muted small cell-sub" title="{{ proposal.created_at|utc }}">Analyzed {{ proposal.created_at|reltime }}</span>
             </div>{% endif %}
+          </td>
+          <td data-label="Evidence check">
+            {%- set ec = row.evidence -%}
+            {%- if not ec %}<span class="muted">Not checked</span>
+            {%- else %}<div><a href="{{ url_for('issues.detail', number=issue.number, _anchor='evidence') }}">
+              {%- set dup = ec.group("possible_duplicate")|length -%}{%- set res = ec.group("possibly_resolved_by")|length -%}{%- set linked = ec.linked|length -%}
+              {%- if linked %}{{ ui.badge("%d linked on GitHub"|format(linked), "info") }}{% endif %}
+              {%- if dup %} {{ ui.badge("%d possible duplicate%s"|format(dup, "" if dup == 1 else "s"), "ai") }}{% endif %}
+              {%- if res %} {{ ui.badge("%d possibly resolved"|format(res), "ai") }}{% endif %}
+              {%- if not (linked or dup or res) %}<span class="muted">{{ "Related work only" if ec.has_candidates else "No candidates" }}</span>{% endif -%}
+            </a>{% if ec.status != "complete" %} {{ ui.badge(EVIDENCE_STATUS[ec.status][0], EVIDENCE_STATUS[ec.status][1]) }}{% endif %}</div>{% endif -%}
           </td>
           <td data-label="Last updated"><span title="{{ issue.updated_at|utc }}">{{ issue.updated_at|reltime }}</span></td>
           <td data-label="Links">{{ ui.external_link(issue.url, "GitHub") }}</td>

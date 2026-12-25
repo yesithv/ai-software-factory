@@ -47,6 +47,53 @@ def duration_text(milliseconds: int | float | None) -> str:
 
 
 def register_template_helpers(app) -> None:
+    from .schemas.project_status import TOKEN_KIND_LABELS
+    from .services.evidence import VALIDATION_FLAG_LABELS
+    from .services.evidence_retrieval import SOURCE_LABELS
+
     app.add_template_filter(utc_text, "utc")
     app.add_template_filter(relative_time, "reltime")
     app.add_template_filter(duration_text, "duration")
+    app.add_template_filter(candidate_state, "candidate_state")
+    app.jinja_env.globals.update(
+        RELATION_LABELS=RELATION_LABELS,
+        CANDIDATE_SOURCE_LABELS=CANDIDATE_SOURCE_LABELS,
+        EVIDENCE_STATUS=EVIDENCE_STATUS,
+        SEARCHED_SOURCE_LABELS=SOURCE_LABELS,
+        VALIDATION_FLAG_LABELS=VALIDATION_FLAG_LABELS,
+        TOKEN_KIND_LABELS=TOKEN_KIND_LABELS,
+    )
+
+
+# Fixed labels: a candidate is never presented as confirmed (no "duplicate of", "fixed by" or "confirmed").
+RELATION_LABELS = {
+    "possible_duplicate": "Possible duplicate",
+    "possibly_resolved_by": "Possibly resolved by",
+    "related": "Related",
+    "not_related": "Not related",
+}
+CANDIDATE_SOURCE_LABELS = {
+    "closing_reference": "Closing reference",
+    "timeline": "GitHub timeline",
+    "body_mention": "Mentioned in the issue",
+    "keyword_search": "Keyword search",
+    "open_issue_list": "Open issue list",
+}
+EVIDENCE_STATUS = {
+    "complete": ("Complete", "success"),
+    "partial": ("Partial", "warning"),
+    "failed": ("Failed", "danger"),
+    "skipped": ("Skipped", "neutral"),
+}
+
+
+def candidate_state(candidate) -> str:
+    """GitHub state of a candidate in plain English, exactly as GitHub reports it."""
+    if candidate.kind == "pr":
+        if candidate.merged_at is not None:
+            return "Merged"
+        return "Open" if candidate.state == "open" else "Closed without merging"
+    if candidate.state == "open":
+        return "Open"
+    reason = (candidate.state_reason or "").replace("_", " ")
+    return f"Closed as {reason}" if reason else "Closed"

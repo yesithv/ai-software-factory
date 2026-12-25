@@ -47,6 +47,7 @@ def index():
         project_slug=project_slug,
         batch_id=batch_id,
         positions=svc.runs.queue_positions() if any(run.is_active for run in runs) else {},
+        evidence_by_run=svc.evidence_store.by_runs([run.id for run in runs]),
     )
 
 
@@ -57,4 +58,5 @@ def detail(run_id: int):
     if run is None:
         abort(404)
     position = svc.runs.queue_positions().get(run.id) if run.is_active else None
-    return render_template("run_detail.html", run=run, queue_position=position)
+    return render_template("run_detail.html", run=run, queue_position=position,
+                           evidence=svc.evidence_store.by_runs([run.id]).get(run.id))

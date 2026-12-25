@@ -95,8 +95,14 @@
   <a class="stat stat-link" href="{{ url_for('issues.index', analysis='analyzed') }}">
     <span class="stat-value">{{ stats.proposals_to_review if stats else "—" }}</span><span class="stat-label">AI proposals pending human review</span>
   </a>
+  <a class="stat stat-link" href="{{ url_for('issues.index', evidence='duplicates') }}">
+    <span class="stat-value">{{ stats.possible_duplicates if stats else "—" }}</span><span class="stat-label">Issues with possible duplicates (candidates)</span>
+  </a>
+  <a class="stat stat-link" href="{{ url_for('issues.index', evidence='resolved') }}">
+    <span class="stat-value">{{ stats.possibly_resolved if stats else "—" }}</span><span class="stat-label">Issues with possibly resolved work (candidates)</span>
+  </a>
   <a class="stat stat-link" href="{{ url_for('runs.index', state='active', project=project.slug) }}">
-    <span class="stat-value">{{ runs_in_progress }}</span><span class="stat-label">Analyses in progress</span>
+    <span class="stat-value">{{ runs_in_progress }}</span><span class="stat-label">Executions in progress</span>
   </a>
 </section>
 
@@ -113,7 +119,7 @@
       {% for run in recent_runs %}
       <li>
         <a class="issue-link" href="{{ url_for('runs.detail', run_id=run.id) }}">#{{ run.id }}</a>
-        <span><span class="issue-number">Issue #{{ run.issue_number }}</span> {{ run.issue_title or "" }}</span>
+        <span><span class="issue-number">Issue #{{ run.issue_number }}</span> {{ run.issue_title or "" }} <span class="muted small">{{ run.kind_label }}</span></span>
         {% if run.is_active %}{{ ui.run_status_inline(run, positions.get(run.id)) }}
         {% else %}<span>{{ ui.run_state_badge(run) }} <span class="muted small" title="{{ (run.finished_at or run.queued_at)|utc }}">{{ (run.finished_at or run.queued_at)|reltime }}</span></span>{% endif %}
       </li>
@@ -150,6 +156,7 @@
   <ol class="pipeline">
     <li class="pipeline-step is-available"><span class="step-title">GitHub Issue</span><span class="step-text">Read from GitHub (read-only)</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step is-available"><span class="step-title">AI analysis</span><span class="step-text">Local LLM proposal, run in the background</span>{{ ui.badge("Available", "success") }}</li>
+    <li class="pipeline-step is-available"><span class="step-title">Evidence check</span><span class="step-text">Possible duplicates, resolved work and GitHub links (read-only)</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step"><span class="step-title">Human approval</span><span class="step-text">Approvals remain in GitHub</span>{{ ui.badge("In GitHub", "info") }}</li>
     <li class="pipeline-step"><span class="step-title">Automated development</span><span class="step-text">Coding agent in an isolated checkout</span>{{ ui.badge("Coming later", "neutral") }}</li>
     <li class="pipeline-step"><span class="step-title">PR review</span><span class="step-text">Reviewed and merged by a human</span>{{ ui.badge("In GitHub", "info") }}</li>

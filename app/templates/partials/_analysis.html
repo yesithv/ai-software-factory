@@ -37,7 +37,7 @@
 <form method="post" action="{{ url_for('issues.analyze', number=number) }}" class="analyze-form" data-disable-on-submit>
   {{ ui.csrf_field() }}
   <button class="btn btn-primary" type="submit" data-busy-text="Adding to the analysis queue…">{{ ui.icon("spark") }}<span>{{ label }}</span></button>
-  <span class="muted small">Runs in the background with the local model <code>{{ model }}</code>, usually within a minute or two. Nothing is written to GitHub.</span>
+  <span class="muted small">Runs in the background with the local model <code>{{ model }}</code>, followed by an Evidence Check; usually a few minutes on a CPU. Nothing is written to GitHub.</span>
 </form>
 {%- endmacro %}
 
@@ -184,7 +184,7 @@
       {% endfor %}
     </ul>
     {% else %}
-    <p class="muted small">No duplicates found among the {{ proposal.evidence.other_open_issues|length }} other open issues that were checked.</p>
+    <p class="muted small">{% if proposal.evidence.other_open_issues %}No duplicates found among the {{ proposal.evidence.other_open_issues|length }} other open issues that were checked.{% else %}Possible duplicates are listed in the Evidence check.{% endif %}</p>
     {% endif %}
     <h4>Possibly resolved by</h4>
     {% if proposal.resolved_candidates %}
@@ -194,7 +194,7 @@
       {% endfor %}
     </ul>
     {% else %}
-    <p class="muted small">No evidence of existing work. Pull request search is planned for a later version.</p>
+    <p class="muted small">Merged pull requests and completed issues are listed in the Evidence check.</p>
     {% endif %}
     {% if proposal.discarded_references %}
     <details class="help">

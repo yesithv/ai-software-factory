@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from flask import Blueprint, render_template
 
 from ..container import services
-from ..domain.states import ACTIVE_STATES
+from ..domain.states import ACTIVE_STATES, KIND_ANALYSIS
 from ..services.issue_service import build_rows
 from ._helpers import active_project
 
@@ -19,6 +19,8 @@ class IssueStats:
     open_issues: int
     need_analysis: int
     proposals_to_review: int
+    possible_duplicates: int
+    possibly_resolved: int
 
 
 @bp.get("/")
@@ -32,11 +34,14 @@ def index():
     stats = None
     if view.error is None:
         rows = build_rows(view.result.issues, svc.proposals.latest_by_issue(project.slug),
-                          svc.runs.active_by_issue(project.slug))
+                          svc.runs.active_by_issue(project.slug, kind=KIND_ANALYSIS),
+                          svc.evidence_store.latest_by_issue(project.slug))
         stats = IssueStats(
             open_issues=len(rows),
             need_analysis=sum(1 for row in rows if row.analysis_key == "pending"),
             proposals_to_review=sum(1 for row in rows if row.proposal is not None and not row.outdated),
+            possible_duplicates=sum(1 for row in rows if row.matches_evidence("duplicates")),
+            possibly_resolved=sum(1 for row in rows if row.matches_evidence("resolved")),
         )
     recent_runs = svc.runs.list(project_slug=project.slug, limit=RECENT_RUNS)
     return render_template(

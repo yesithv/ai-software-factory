@@ -19,10 +19,11 @@
 <div class="page-header">
   <div>
     <h1>Execution #{{ run.id }} {{ ui.run_state_badge(run) }}</h1>
-    <p class="page-subtitle">Issue analysis of <span class="issue-number">#{{ run.issue_number }}</span> {{ run.issue_title or "" }} in {{ run.project_name }}.</p>
+    <p class="page-subtitle">{{ run.kind_label }} of <span class="issue-number">#{{ run.issue_number }}</span> {{ run.issue_title or "" }} in {{ run.project_name }}.</p>
   </div>
   <div class="page-actions">
     {% if run.proposal_id %}{{ project_link(url_for('issues.proposal', number=run.issue_number, proposal_id=run.proposal_id), "View proposal", "btn-primary") }}{% endif %}
+    {% if evidence %}{{ project_link(url_for('issues.evidence', number=run.issue_number, check_id=evidence.id, _anchor='evidence'), "View Evidence Check") }}{% endif %}
     {{ project_link(url_for('issues.detail', number=run.issue_number), "Open issue") }}
   </div>
 </div>
@@ -40,6 +41,8 @@
     <h2 id="run-summary">Summary</h2>
     <dl class="meta-list">
       <div><dt>State</dt><dd>{{ ui.run_state_badge(run) }}</dd></div>
+      <div><dt>Kind</dt><dd>{{ run.kind_label }}</dd></div>
+      <div><dt>Evidence check</dt><dd>{% if evidence %}{{ ui.badge(EVIDENCE_STATUS[evidence.status][0], EVIDENCE_STATUS[evidence.status][1]) }}{% if evidence.error_code %} <code>{{ evidence.error_code }}</code>{% endif %} <span class="muted small">Stored separately; a failed Evidence Check never removes the proposal.</span>{% elif run.is_active %}Not available yet{% else %}<span class="muted">None stored</span>{% endif %}</dd></div>
       <div><dt>Project</dt><dd>{{ run.project_name }} <code>{{ run.repository }}</code></dd></div>
       <div><dt>Issue</dt><dd><span class="issue-number">#{{ run.issue_number }}</span> {{ ui.external_link(run.issue_url, "Open in GitHub") }}</dd></div>
       <div><dt>Trigger</dt><dd>{{ run.trigger_label }}{% if run.batch_id %} <span class="muted small">(<a href="{{ url_for('runs.index', batch=run.batch_id) }}">batch {{ run.batch_id }}</a>)</span>{% endif %}</dd></div>
@@ -48,6 +51,8 @@
           AI proposal created{% if run.warnings_count %} with {{ run.warnings_count }} validation warning{{ "" if run.warnings_count == 1 else "s" }}{% endif %}. {{ ui.badge("Pending human approval", "warning") }}
         {%- elif run.is_active -%}
           Not available yet
+        {%- elif not run.is_analysis and run.state.value == "succeeded" -%}
+          Evidence Check stored. Its candidates are suggestions, not confirmed duplicates or fixes.
         {%- else -%}
           No proposal was created
         {%- endif -%}
@@ -74,7 +79,7 @@
 {% if run.raw_output %}
 <section class="card" aria-labelledby="run-raw">
   <h2 id="run-raw">Raw model output</h2>
-  <p class="muted small">Stored for troubleshooting because the response could not be turned into a valid proposal. It is untrusted AI output.</p>
+  <p class="muted small">Stored for troubleshooting because the response could not be turned into a valid proposal or assessment. It is untrusted AI output.</p>
   <details>
     <summary>Show raw output ({{ run.raw_output|length }} characters)</summary>
     <pre class="raw-output">{{ run.raw_output }}</pre>

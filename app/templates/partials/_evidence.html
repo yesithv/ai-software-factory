@@ -1,0 +1,183 @@
+{# Evidence Check panel and GitHub Project status. Every item is a candidate, never a confirmed duplicate or fix. #}
+{% import "partials/_ui.html" as ui with context %}
+
+{% macro status_badge(status) -%}
+{%- set item = EVIDENCE_STATUS.get(status, (status|capitalize, "neutral")) -%}
+{{ ui.badge(item[0], item[1]) }}
+{%- endmacro %}
+
+{% macro rerun_form(number, disabled=False) -%}
+<form method="post" action="{{ url_for('issues.rerun_evidence', number=number) }}" class="inline-form" data-disable-on-submit>
+  {{ ui.csrf_field() }}
+  <button class="btn btn-secondary btn-small" type="submit" data-busy-text="Adding to the queue…"{% if disabled %} disabled title="An analysis or Evidence Check of this issue is already in progress"{% endif %}>{{ ui.icon("refresh") }}<span>Re-run evidence check</span></button>
+</form>
+{%- endmacro %}
+
+{% macro candidate_item(c, show_relation=False) -%}
+<li class="candidate">
+  <p class="candidate-title">{{ ui.external_link(c.url, "#%d %s"|format(c.number, c.title)) }}</p>
+  <div class="badge-group candidate-badges">
+    {{ ui.badge("Pull request" if c.kind == "pr" else "Issue", "neutral") }}
+    {{ ui.badge(c|candidate_state, "success" if c.merged_at or c.state_reason == "completed" else "neutral") }}
+    {% if show_relation and c.relation %}{{ ui.badge("AI: " ~ RELATION_LABELS.get(c.relation, c.relation), "ai") }}{% endif %}
+    {{ ui.badge("Candidate – not confirmed", "warning") }}
+  </div>
+  {% if c.reason %}<p class="candidate-reason"><span class="muted small">AI reason:</span> {{ c.reason }}</p>{% endif %}
+  {% if c.quote_from_target or c.quote_from_candidate %}
+  <div class="candidate-quotes">
+    {% if c.quote_from_target %}<blockquote class="evidence-quote"><p>{{ c.quote_from_target }}</p><footer>{{ ui.badge("Found in this issue", "success") }}</footer></blockquote>{% endif %}
+    {% if c.quote_from_candidate %}<blockquote class="evidence-quote"><p>{{ c.quote_from_candidate }}</p><footer>{{ ui.badge("Found in #%d"|format(c.number), "success") }}</footer></blockquote>{% endif %}
+  </div>
+  {% endif %}
+  <p class="candidate-sources small"><span class="muted">Found by:</span>
+    {% for source in c.sources %}<span class="chip">{{ CANDIDATE_SOURCE_LABELS.get(source, source) }}</span>{% endfor %}
+  </p>
+  {% if c.validation_flags %}
+  <ul class="flag-list small">
+    {% for flag in c.validation_flags %}<li>{{ ui.icon("alert", "icon icon-inline") }} {{ VALIDATION_FLAG_LABELS.get(flag, flag) }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</li>
+{%- endmacro %}
+
+{% macro candidate_group(title, items, help, kind, show_relation=False) -%}
+<div class="evidence-group group-{{ kind }}">
+  <div class="group-header"><h3>{{ title }}</h3><span class="muted small">{{ items|length }}</span></div>
+  <p class="muted small">{{ help }}</p>
+  {% if items %}
+  <ul class="candidate-list">{% for c in items %}{{ candidate_item(c, show_relation) }}{% endfor %}</ul>
+  {% else %}
+  <p class="muted small">None.</p>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{% macro evidence_panel(issue, check, history, latest_id, active_run=None, queue_position=None, analysis_active=False, failed_run=None) -%}
+<section class="card evidence-card" id="evidence" aria-labelledby="evidence-heading">
+  <div class="card-header">
+    <h2 id="evidence-heading">Evidence check</h2>
+    {% if check %}<span class="badge-group">{{ status_badge(check.status) }}{{ ui.badge("Candidates – not confirmed", "ai") }}</span>{% endif %}
+  </div>
+  <p class="muted small">Searches GitHub (read-only) for issues and pull requests that may duplicate or already resolve this issue. Every result is a candidate for a human to check, never a confirmed duplicate or fix. Only you decide.</p>
+
+  {% if active_run %}
+    {{ ui.run_progress(active_run, queue_position, None, url_for('issues.detail', number=issue.number, _anchor='evidence')) }}
+  {% elif analysis_active %}
+    <div class="banner banner-info" role="status">{{ ui.icon("info") }}<p>An analysis of this issue is in progress. It runs a new Evidence Check when it finishes.</p></div>
+  {% endif %}
+
+  {% if failed_run %}
+  <div class="alert alert-error" role="alert">
+    <div class="alert-icon">{{ ui.icon("alert") }}</div>
+    <div>
+      <h3 class="alert-title">The latest Evidence Check {{ "was interrupted" if failed_run.state.value == "interrupted" else "failed" }}</h3>
+      <p>{{ failed_run.failure.message if failed_run.failure else "The execution did not finish." }}</p>
+      {% if failed_run.failure %}<p><strong>How to fix it:</strong> {{ failed_run.failure.info.guidance }}</p>{% endif %}
+      <p class="alert-meta"><a href="{{ url_for('runs.detail', run_id=failed_run.id) }}">View execution #{{ failed_run.id }}</a></p>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if not check %}
+    {% call ui.empty_state("No Evidence Check yet", "An analysis runs the Evidence Check automatically. You can also run it on its own.") %}
+      {{ rerun_form(issue.number, active_run or analysis_active) }}
+    {% endcall %}
+  {% else %}
+    {% if latest_id and check.id != latest_id %}
+    <div class="banner banner-info" role="status">{{ ui.icon("history") }}<p><strong>Earlier Evidence Check.</strong> A newer check of this issue exists. Records are kept unchanged for traceability. <a href="{{ url_for('issues.detail', number=issue.number, _anchor='evidence') }}">View the latest Evidence Check</a></p></div>
+    {% endif %}
+
+    <dl class="meta-list meta-compact">
+      <div><dt>Status</dt><dd>{{ status_badge(check.status) }}</dd></div>
+      <div><dt>Checked</dt><dd><span title="{{ check.finished_at|utc }}">{{ check.finished_at|reltime }}</span> · {{ check.duration_ms|duration }}</dd></div>
+      <div><dt>Sources searched</dt><dd>{% if check.sources_searched %}<span class="chips">{% for source in check.sources_searched %}<span class="chip">{{ SEARCHED_SOURCE_LABELS.get(source, source) }}</span>{% endfor %}</span>{% else %}<span class="muted">None</span>{% endif %}</dd></div>
+      <div><dt>Candidates reviewed</dt><dd>{{ check.candidates|selectattr("sent_to_model")|list|length }} assessed by the model of {{ check.candidates|length }} retrieved</dd></div>
+      {% if check.model %}<div><dt>Model</dt><dd><code>{{ check.model }}</code> · <code>{{ check.prompt_version }}</code></dd></div>{% endif %}
+    </dl>
+
+    {% if check.error_message %}
+    <div class="banner {{ 'banner-warning' if check.status == 'partial' else 'banner-error' }}" role="status">{{ ui.icon("alert") }}<div><p>{{ check.error_message }}</p>{% if check.error_code %}<p class="small">Error code: <code>{{ check.error_code }}</code></p>{% endif %}</div></div>
+    {% endif %}
+    {% set notes = check.messages|reject("equalto", check.error_message)|list %}
+    {% if notes %}
+    <details class="help">
+      <summary>{{ notes|length }} note{{ "" if notes|length == 1 else "s" }} about this check</summary>
+      <ul class="warning-list small">{% for message in notes %}<li>{{ message }}</li>{% endfor %}</ul>
+    </details>
+    {% endif %}
+    {% if check.queries %}
+    <details class="help">
+      <summary>Exact search queries ({{ check.queries|length }})</summary>
+      <ul class="query-list small">
+        {% for q in check.queries %}<li><code>{{ q.query }}</code> <span class="muted">{% if q.error_code %}failed ({{ q.error_code }}){% else %}{{ q.returned }} of {{ q.total_count }} results{% if q.incomplete_results %}, incomplete{% endif %}{% if q.from_cache %}, cached{% endif %}{% endif %}</span></li>{% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+
+    {% if not check.candidates %}
+      {% call ui.empty_state("No candidates found", "No candidates found. This does not prove there are no duplicates.") %}{% endcall %}
+    {% else %}
+      {% if check.note %}<p class="small"><strong>AI note:</strong> {{ check.note }}{% if check.uncertainty %} <span class="muted">(uncertainty: {{ check.uncertainty }})</span>{% endif %}</p>{% endif %}
+      {{ candidate_group("Linked on GitHub", check.linked, "GitHub itself links these to the issue (closing reference, timeline or a mention). They are shown whatever the model says, but they are still candidates.", "linked", True) }}
+      {{ candidate_group("Possible duplicates", check.group("possible_duplicate"), "Issues that may describe the same need.", "duplicates") }}
+      {{ candidate_group("Possibly resolved by", check.group("possibly_resolved_by"), "Merged pull requests, or issues closed as completed, that may already cover this work.", "resolved") }}
+      {{ candidate_group("Related", check.group("related"), "Work in the same area that is not the same request.", "related") }}
+      {% set unrelated = check.group("not_related") %}
+      <details class="help evidence-more">
+        <summary>Reviewed – not related ({{ unrelated|length }})</summary>
+        {% if unrelated %}<ul class="candidate-list">{% for c in unrelated %}{{ candidate_item(c) }}{% endfor %}</ul>{% else %}<p class="muted small">None.</p>{% endif %}
+      </details>
+      {% set unassessed = check.not_assessed %}
+      {% if unassessed %}
+      <details class="help evidence-more">
+        <summary>Retrieved but not assessed ({{ unassessed|length }})</summary>
+        <p class="muted small">Lower-ranked candidates kept for audit, or candidates the model could not assess.</p>
+        <ul class="candidate-list">{% for c in unassessed %}{{ candidate_item(c) }}{% endfor %}</ul>
+      </details>
+      {% endif %}
+      {% if not check.has_candidates %}<p class="muted small">No likely duplicates or related work among the candidates reviewed. This does not prove there are no duplicates.</p>{% endif %}
+    {% endif %}
+  {% endif %}
+
+  <div class="card-actions">
+    {% if check %}{{ rerun_form(issue.number, active_run or analysis_active) }}{% endif %}
+    <span class="muted small">Runs in the background: GitHub search (paced to respect its rate limits) and the local model. Nothing is written to GitHub.</span>
+  </div>
+
+  {% if history|length > 1 %}
+  <details class="help">
+    <summary>Earlier Evidence Checks ({{ history|length - 1 }})</summary>
+    <ol class="history-list">
+      {% for item in history %}
+      {% set viewing = check and item.id == check.id %}
+      <li{% if viewing %} class="is-viewing" aria-current="true"{% endif %}>
+        <div class="history-main">
+          {% if viewing %}<strong>Showing</strong>{% else %}<a href="{{ url_for('issues.evidence', number=issue.number, check_id=item.id, _anchor='evidence') }}">View check #{{ item.id }}</a>{% endif %}
+          <span class="muted small" title="{{ item.created_at|utc }}">{{ item.created_at|reltime }}</span>
+        </div>
+        <div class="history-badges">{{ status_badge(item.status) }}{% if item.id == latest_id %}{{ ui.badge("Latest", "info") }}{% endif %}</div>
+        {% if item.run_id %}<div class="history-meta muted small"><a href="{{ url_for('runs.detail', run_id=item.run_id) }}">Execution #{{ item.run_id }}</a></div>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+  </details>
+  {% endif %}
+</section>
+{%- endmacro %}
+
+{% macro project_status_block(view) -%}
+<div class="project-status" aria-label="GitHub Project status">
+  {% if view.state == "ok" %}
+  <dl class="meta-list meta-compact">
+    <div><dt>Status</dt><dd>{{ ui.badge(view.status or "Not set", "info" if view.status else "neutral") }}</dd></div>
+    <div><dt>Approval Type</dt><dd>{{ ui.badge(view.approval_type or "Not set", "neutral") }}</dd></div>
+    <div><dt>Approval Decision</dt><dd>{{ ui.badge(view.approval_decision or "Not set", "neutral") }}</dd></div>
+  </dl>
+  <p class="muted small">{% if view.board_url %}{{ ui.external_link(view.board_url, view.project_title or "Open the GitHub Project") }} · {% endif %}Read-only, refreshed every 5 minutes. The Factory never changes these fields.</p>
+  {% elif view.state == "not_in_project" %}
+  <p>{{ ui.badge("Not in project", "neutral") }}{% if view.board_url %} {{ ui.external_link(view.board_url, "Open the GitHub Project") }}{% endif %}</p>
+  {% else %}
+  <p class="small">{{ ui.icon("info", "icon icon-inline") }} {{ view.message }}</p>
+  {% endif %}
+</div>
+{%- endmacro %}

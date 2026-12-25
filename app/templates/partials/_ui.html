@@ -83,14 +83,15 @@
 <span class="badge badge-{{ kinds.get(run.state.value, 'neutral') }}"{% if live and run.is_active %} data-run-badge="{{ run.id }}"{% endif %}>{{ run.state_label }}</span>
 {%- endmacro %}
 
-{# A queued or running analysis. app.js polls /api/runs for every [data-run-id][data-run-active] element. #}
+{# A queued or running analysis or Evidence Check. app.js polls /api/runs for every [data-run-id][data-run-active] element. #}
 {% macro run_progress(run, position=None, note=None, done_url=None) -%}
+{%- set what = "Analysis" if run.is_analysis else "Evidence check" -%}
 <div class="run-progress" role="status" aria-live="polite" data-run-id="{{ run.id }}" data-run-active{% if done_url %} data-run-done-url="{{ done_url }}"{% endif %}>
   <span class="spinner" aria-hidden="true"></span>
   <div class="run-progress-body">
-    <p class="run-progress-title"><strong>Analysis in progress</strong> · <a href="{{ url_for('runs.detail', run_id=run.id) }}">Execution #{{ run.id }}</a></p>
+    <p class="run-progress-title"><strong>{{ what }} in progress</strong> · <a href="{{ url_for('runs.detail', run_id=run.id) }}">Execution #{{ run.id }}</a></p>
     <p data-run-text="{{ run.id }}">{{ run.status_text(position) }}</p>
-    <p class="muted small">{{ note or "This page updates automatically when the analysis finishes. You can leave the page; the analysis keeps running in the background." }}</p>
+    <p class="muted small">{{ note or "This page updates automatically when the " ~ what|lower ~ " finishes. You can leave the page; it keeps running in the background." }}</p>
     <noscript><p class="small">JavaScript is turned off: reload the page to see the latest state.</p></noscript>
   </div>
 </div>
