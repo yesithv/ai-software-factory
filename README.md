@@ -202,7 +202,7 @@ All settings are environment variables, read from `.env` at start-up (real envir
 | `FACTORY_CA_BUNDLE` | empty | Extra root certificate (PEM) for TLS-inspecting networks |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Ollama server (must be local unless `OLLAMA_ALLOW_REMOTE=true`) |
 | `OLLAMA_MODEL` | `llama3.2:latest` | Model used for the analysis and the Evidence Check assessment |
-| `OLLAMA_TIMEOUT_SECONDS` | `180` | Timeout per model call |
+| `OLLAMA_TIMEOUT_SECONDS` | `180` | Timeout per model call (5-1800), for the analysis and the Evidence Check assessment alike. On a CPU use `600`: assessing 8 candidates can exceed 180 s |
 | `OLLAMA_NUM_CTX` | `8192` | Context window requested from Ollama; fewer candidates are sent if they do not fit |
 | `OLLAMA_ALLOW_REMOTE` | `false` | Allow a non-local Ollama server (issue text is sent to it) |
 | `LLM_MAX_ATTEMPTS` | `2` | Attempts per model call; the retry asks the model to fix invalid output |
@@ -372,7 +372,7 @@ Key design points:
 | TLS / certificate error reaching GitHub | Corporate HTTPS inspection: export the root CA as PEM and set `FACTORY_CA_BUNDLE` |
 | `Could not connect to Ollama` | Start Ollama (`ollama serve` or the tray app) and use **Settings → Test Ollama connection** |
 | `model ... is not installed` | `ollama pull llama3.2` |
-| Analysis or assessment timed out | Raise `OLLAMA_TIMEOUT_SECONDS`; the first call loads the model and is slower |
+| Analysis or assessment timed out (`LLM_TIMEOUT`, Evidence Check *Partial*) | Raise `OLLAMA_TIMEOUT_SECONDS` (for example `600` on a CPU) and restart; the first call loads the model and is slower. Lowering `EVIDENCE_MAX_CANDIDATES` also shortens the assessment |
 | Runs marked *Interrupted* | The server stopped while they were queued or running; analyze the issue again |
 | A `/approve` comment is listed under *Ignored commands* | Read the reason: post a **new** comment (edited comments never count), use the hash of the current proposal, and comment with the `FACTORY_APPROVER_LOGIN` account |
 | Approval shows *Stale* | The Issue was edited or closed after the analysis. Analyze it again and approve the new hash |

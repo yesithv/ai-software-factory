@@ -1,6 +1,6 @@
 [project]
 name = "ai-software-factory"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local-first, human-supervised AI Software Factory (MVP v0.1: GitHub issue analysis with Ollama)."
 requires-python = ">=3.11"
 
