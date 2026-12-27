@@ -445,6 +445,47 @@ h1, .page-subtitle, .issue-link, .issue-list li, .table td, .history-main { over
 .approval-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-bottom: 0.75rem; }
 .approvals-summary { margin-bottom: 1.25rem; }
 
+/* ---------- Approved development (Slice 8) ---------- */
+
+.development-start { margin-bottom: 0.75rem; }
+.development-start > p { margin: 0.3rem 0; overflow-wrap: anywhere; }
+.development-start .banner { margin: 0.5rem 0 0; }
+.development-latest { margin: 0.5rem 0 0.75rem; min-width: 0; overflow-wrap: anywhere; }
+.development-latest p { margin: 0.2rem 0; }
+.plain-list { margin: 0.3rem 0 0; padding-left: 1.1rem; display: grid; gap: 0.25rem; }
+.banner > div { min-width: 0; overflow-wrap: anywhere; }
+.banner > div > p { margin: 0; }
+code.path, code.hash { white-space: normal; overflow-wrap: anywhere; word-break: break-all; }
+.command-block {
+  margin: 0.5rem 0 0; padding: 0.75rem; background: #10162a; color: #e8ecff; border-radius: 8px;
+  font-size: 0.85rem; white-space: pre; overflow-x: auto; max-width: 100%;
+}
+.command-block code { color: inherit; background: none; padding: 0; }
+.table-inner { box-shadow: none; margin-top: 0.5rem; overflow-x: auto; }
+.attempt-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+.attempt-list li { border-top: 1px solid var(--border); padding-top: 0.6rem; min-width: 0; overflow-wrap: anywhere; }
+.attempt-list li:first-child { border-top: none; padding-top: 0; }
+.attempt-list p { margin: 0.25rem 0 0; }
+.attempt-main { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; }
+.changed-files, .artifact-list { list-style: none; margin: 0 0 0.75rem; padding: 0; display: grid; gap: 0.3rem; }
+.changed-files li, .artifact-list li { min-width: 0; overflow-wrap: anywhere; }
+.diff-count-add { color: var(--success); font-weight: 600; font-size: 0.85rem; }
+.diff-count-del { color: var(--danger); font-weight: 600; font-size: 0.85rem; }
+.diff-details summary { cursor: pointer; color: var(--primary); font-weight: 600; margin-bottom: 0.5rem; }
+.diff-view {
+  margin: 0; max-height: 40rem; overflow: auto; max-width: 100%; font-size: 0.78rem; line-height: 1.45;
+  background: var(--surface-muted); border: 1px solid var(--border); border-radius: 8px; padding: 0.5rem 0;
+}
+.diff-view code { display: block; min-width: max-content; background: none; padding: 0; }
+.diff-line { display: block; padding: 0 0.75rem; white-space: pre; }
+.diff-add { background: #e6f6ec; color: #0f4a2d; }
+.diff-del { background: #fdecea; color: #5c140f; }
+.diff-hunk { background: var(--info-bg); color: #0d3a7a; }
+.diff-file { background: #eceffa; font-weight: 700; margin-top: 0.4rem; }
+.diff-meta { color: var(--muted); }
+.artifact-text { max-height: none; }
+.visual-check p { overflow-wrap: anywhere; }
+
 /* ---------- Responsive ---------- */
 
 @media (max-width: 1100px) {

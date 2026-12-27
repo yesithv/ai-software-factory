@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Callable
 
+import httpx
 from flask import current_app
 
 from .adapters.github_graphql import GitHubGraphQLReader
@@ -13,6 +15,7 @@ from .adapters.tls import build_ssl_context
 from .config import Settings
 from .db.approvals import SqlApprovalStore
 from .db.database import Database
+from .db.development import SqlDevelopmentStore
 from .db.evidence import SqlEvidenceStore
 from .db.projects import SqlProjectRepository
 from .db.proposals import SqlProposalStore
@@ -22,6 +25,14 @@ from .ports.github import GitHubReader
 from .ports.llm import LLMProvider
 from .services.analysis_service import AnalysisService
 from .services.approval_service import ApprovalService
+from .services.development.agent import CopilotCliRunner
+from .services.development.checks import CheckRunner
+from .services.development.git import GitClient
+from .services.development.images import ImageDownloader
+from .services.development.process import ProcessRunner, SubprocessRunner, pid_alive
+from .services.development.readiness import ReadinessProbe
+from .services.development.service import DevelopmentService
+from .services.development.workspace import WorkspaceManager, github_clone_url
 from .services.evidence_check_service import EvidenceCheckService
 from .services.evidence_retrieval import EvidenceLimits, EvidenceRetriever
 from .services.execution_service import ExecutionService
@@ -54,10 +65,16 @@ class Services:
     evidence_store: SqlEvidenceStore
     evidence: EvidenceCheckService
     approvals: ApprovalService
+    development: DevelopmentService
+    development_store: SqlDevelopmentStore
+    development_worker: AnalysisWorker
+    images: ImageDownloader
     graphql: ProjectReader | None = None
 
     def close(self) -> None:
         self.worker.stop()
+        self.development_worker.stop()
+        self.images.close()
         self.db.dispose()
         if isinstance(self.graphql, GitHubGraphQLReader):
             self.graphql.close()
@@ -69,6 +86,10 @@ def build_services(
     github_reader: GitHubReader | None = None,
     llm_provider: LLMProvider | None = None,
     project_reader: ProjectReader | None = None,
+    process_runner: ProcessRunner | None = None,
+    image_transport: httpx.BaseTransport | None = None,
+    clone_url: Callable[[str], str] = github_clone_url,
+    is_alive: Callable[[int | None], bool] = pid_alive,
 ) -> Services:
     github = github_reader or GitHubRestReader(
         token=settings.github_token,
@@ -113,10 +134,19 @@ def build_services(
                                     max_attempts=settings.llm_max_attempts)
     execution = ExecutionService(analysis, runs, proposals, evidence=evidence, evidence_store=evidence_store,
                                  github=github)
+    approvals = ApprovalService(github, proposals, SqlApprovalStore(db), approver=settings.approver_login)
+    development, development_store, images = _build_development(
+        settings, db, runs, proposals, approvals, github, process_runner=process_runner or SubprocessRunner(),
+        image_transport=image_transport, clone_url=clone_url, is_alive=is_alive)
+    development.recover_interrupted()  # before the runs are marked interrupted, so live agent PIDs are reported
     execution.recover_interrupted()
     worker = AnalysisWorker(execution.execute, capacity=settings.queue_capacity, autostart=settings.start_worker)
+    development_worker = AnalysisWorker(development.execute, capacity=1, autostart=settings.start_worker,
+                                        name="development")
+    development.attach_worker(development_worker)
     if settings.start_worker:
         worker.start()
+        development_worker.start()
     return Services(
         settings=settings,
         db=db,
@@ -134,9 +164,32 @@ def build_services(
         project_status=ProjectStatusService(github, graphql),
         evidence_store=evidence_store,
         evidence=evidence,
-        approvals=ApprovalService(github, proposals, SqlApprovalStore(db), approver=settings.approver_login),
+        approvals=approvals,
+        development=development,
+        development_store=development_store,
+        development_worker=development_worker,
+        images=images,
         graphql=graphql,
     )
+
+
+def _build_development(settings: Settings, db: Database, runs: RunRepository, proposals: SqlProposalStore,
+                       approvals: ApprovalService, github: GitHubReader, *, process_runner: ProcessRunner,
+                       image_transport: httpx.BaseTransport | None, clone_url: Callable[[str], str],
+                       is_alive: Callable[[int | None], bool]) -> tuple[DevelopmentService, SqlDevelopmentStore,
+                                                                        ImageDownloader]:
+    git = GitClient(process_runner)
+    workspace = WorkspaceManager(settings.workspaces_dir, git, clone_url=clone_url)
+    agent = CopilotCliRunner(process_runner, executable=settings.coding_agent_cmd,
+                             max_ai_credits=settings.coding_max_ai_credits, model=settings.coding_model)
+    images = ImageDownloader(verify=build_ssl_context(settings.ca_bundle), transport=image_transport)
+    store = SqlDevelopmentStore(db)
+    development = DevelopmentService(
+        settings=settings, runs=runs, store=store, proposals=proposals, approvals=approvals, github=github,
+        workspace=workspace, agent=agent, checks=CheckRunner(process_runner, timeout_s=settings.check_timeout_s),
+        images=images, readiness=ReadinessProbe(process_runner, agent=agent, git=git, workspace=workspace),
+        is_alive=is_alive)
+    return development, store, images
 
 
 def services() -> Services:

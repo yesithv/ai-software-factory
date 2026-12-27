@@ -4,7 +4,10 @@
 - issue_snapshots: the exact issue text each analysis or Evidence Check was based on (traceability).
 - proposals: AI analysis proposals. `analysis_status` (current/superseded) is independent from
   `approval_status` (always "pending"; approvals happen in GitHub).
-- runs: execution history. `state` follows app.domain.states; at most one active run per issue and kind.
+- runs: execution history. `state` follows app.domain.states; at most one active run per issue and kind, and at
+  most one active development run across the Factory.
+- development_runs: details of each development run (Slice 8): approval hash, workspace, agent attempts, checks,
+  guards and the SHA-256 of the resulting diff.
 - evidence_checks / evidence_candidates: immutable Evidence Check records (a re-run inserts a new record);
   SQLite triggers reject any UPDATE or DELETE.
 - approval_decisions: append-only log of the approval commands the Factory verified in Issue comments (Slice 7).
@@ -45,6 +48,11 @@ class UTCDateTime(TypeDecorator):
 
 class Base(DeclarativeBase):
     pass
+
+
+# Active (queued or in-progress) run states, as used by the partial unique indexes on `runs`.
+ACTIVE_RUN_CONDITION = ("state IN ('queued', 'running', 'preparing_workspace', 'agent_running', "
+                        "'checks_running')")
 
 
 class ProjectRow(Base):
@@ -159,9 +167,48 @@ class RunRow(Base):
             "issue_number",
             "kind",
             unique=True,
-            sqlite_where=text("state IN ('queued', 'running')"),
+            sqlite_where=text(ACTIVE_RUN_CONDITION),
+        ),
+        # At most one development run at a time across the whole Factory (Slice 8).
+        Index(
+            "ux_runs_one_active_development",
+            "kind",
+            unique=True,
+            sqlite_where=text(f"kind = 'development' AND {ACTIVE_RUN_CONDITION}"),
         ),
     )
+
+
+class DevelopmentRunRow(Base):
+    """Details of a `development` run (1:1 with runs). Updated while the run progresses; never deleted."""
+
+    __tablename__ = "development_runs"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id"), primary_key=True)
+    proposal_id: Mapped[str] = mapped_column(ForeignKey("proposals.id"))
+    approval_hash: Mapped[str] = mapped_column(String(64))
+    approval_comment_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    base_branch: Mapped[str] = mapped_column(String(100))
+    base_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    branch: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    worktree_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    run_dir: Mapped[str] = mapped_column(Text)
+    workspace_state: Mapped[str] = mapped_column(String(20), default="none")
+    cli_version: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    requested_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    models_used: Mapped[list] = mapped_column(JSON, default=list)
+    ai_credits: Mapped[float | None] = mapped_column(Float, nullable=True)
+    attempts: Mapped[list] = mapped_column(JSON, default=list)
+    checks: Mapped[list] = mapped_column(JSON, default=list)
+    warnings: Mapped[list] = mapped_column(JSON, default=list)
+    guard_failures: Mapped[list] = mapped_column(JSON, default=list)
+    changed_files: Mapped[list] = mapped_column(JSON, default=list)
+    lines_added: Mapped[int] = mapped_column(Integer, default=0)
+    lines_removed: Mapped[int] = mapped_column(Integer, default=0)
+    diff_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    agent_pid: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
 
 class EvidenceCheckRow(Base):

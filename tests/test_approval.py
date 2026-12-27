@@ -243,16 +243,18 @@ def test_proposal_shows_its_hash_and_the_three_commands(client, app):
     assert "Start Approved Development" not in html
 
 
-def test_approved_proposal_shows_the_decision_and_the_disabled_development_button(client, app, fake_github):
+def test_approved_proposal_shows_the_decision_and_the_start_development_button(client, app, fake_github):
     analyze(client)
     fake_github.comments[84] = [make_comment(1, f"/approve {current_ref(app).approval_hash}")]
     check(client)
     html = client.get("/issues/84").get_data(as_text=True)
     assert "Not approved" not in html
     for text in ("Approved on GitHub.", "View the comment on GitHub", "Verified by the Factory",
-                 "Change the decision", "Coming later", "Update the Project board manually (automation coming later)."):
+                 "Change the decision", "Start Approved Development", "Costs AI credits",
+                 "Update the Project board manually (automation coming later)."):
         assert text in html, text
-    assert '<button type="button" class="btn btn-primary btn-wrap" disabled aria-disabled="true"' in html
+    assert f'name="approval_hash" value="{current_ref(app).approval_hash}"' in html
+    assert 'action="/issues/84/develop"' in html and "Coming later" not in html
 
 
 def test_issue_list_filters_by_approval_state_and_dashboard_counts_approved(client, app, fake_github):

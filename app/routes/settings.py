@@ -26,9 +26,26 @@ def _render(board_values: dict[str, str] | None = None, board_errors: dict[str, 
                         **{name: getattr(project, name) for name in BOARD_FIELDS}}
     search_rate = settings.github_search_max_per_minute or (
         SEARCH_PER_MINUTE_TOKEN if settings.github_token_configured else SEARCH_PER_MINUTE_ANONYMOUS)
+    readiness = svc.development.readiness(project) if project is not None else None
     return render_template("settings.html", settings=settings, project=project, database_location=svc.db.location,
                            worker=svc.worker, board_values=board_values or {}, board_errors=board_errors or {},
-                           search_rate=search_rate), status
+                           search_rate=search_rate, readiness=readiness), status
+
+
+@bp.post("/test-development")
+def test_development():
+    """Probe the Copilot CLI, git and the project toolchain again (local processes only; nothing costs credits)."""
+    project = active_project()
+    if project is None:
+        flash("Add a project before checking development readiness.", "error")
+        return redirect(url_for("projects.index"))
+    readiness = services().development.readiness(project, force=True)
+    if readiness.ok:
+        versions = ", ".join(f"{tool.name} {tool.version}" for tool in readiness.tools)
+        flash(f"Ready for approved development: {versions}.", "success")
+    else:
+        flash(f"Not ready for approved development. {readiness.reason}", "error")
+    return redirect(url_for("settings.index", _anchor="development-settings"))
 
 
 @bp.post("/github-project")

@@ -1,7 +1,9 @@
 """Execution (run) states and their allowed transitions.
 
 Run state describes the *execution*; it is independent from a proposal's analysis status
-(current / superseded) and from its approval status (always pending in v0.1).
+(current / superseded) and from its approval state (derived from the verified decision log).
+Analyses and Evidence Checks use queued -> running -> end; development runs use
+queued -> preparing_workspace -> agent_running -> checks_running (-> agent_running on a retry) -> end.
 """
 
 from __future__ import annotations
@@ -12,17 +14,28 @@ from enum import StrEnum
 class RunState(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
+    # Development runs (Slice 8) move through these instead of RUNNING.
+    PREPARING_WORKSPACE = "preparing_workspace"
+    AGENT_RUNNING = "agent_running"
+    CHECKS_RUNNING = "checks_running"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     INTERRUPTED = "interrupted"
 
 
-ACTIVE_STATES = frozenset({RunState.QUEUED, RunState.RUNNING})
+IN_PROGRESS_STATES = frozenset({RunState.RUNNING, RunState.PREPARING_WORKSPACE, RunState.AGENT_RUNNING,
+                                RunState.CHECKS_RUNNING})
+ACTIVE_STATES = frozenset({RunState.QUEUED}) | IN_PROGRESS_STATES
 TERMINAL_STATES = frozenset({RunState.SUCCEEDED, RunState.FAILED, RunState.INTERRUPTED})
+_ENDINGS = frozenset({RunState.FAILED, RunState.INTERRUPTED})
 
 TRANSITIONS: dict[RunState, frozenset[RunState]] = {
-    RunState.QUEUED: frozenset({RunState.RUNNING, RunState.FAILED, RunState.INTERRUPTED}),
-    RunState.RUNNING: frozenset({RunState.SUCCEEDED, RunState.FAILED, RunState.INTERRUPTED}),
+    RunState.QUEUED: frozenset({RunState.RUNNING, RunState.PREPARING_WORKSPACE}) | _ENDINGS,
+    RunState.RUNNING: frozenset({RunState.SUCCEEDED}) | _ENDINGS,
+    RunState.PREPARING_WORKSPACE: frozenset({RunState.AGENT_RUNNING}) | _ENDINGS,
+    RunState.AGENT_RUNNING: frozenset({RunState.CHECKS_RUNNING}) | _ENDINGS,
+    # After failed checks a new agent session may start (retry), otherwise the run ends.
+    RunState.CHECKS_RUNNING: frozenset({RunState.AGENT_RUNNING, RunState.SUCCEEDED}) | _ENDINGS,
     RunState.SUCCEEDED: frozenset(),
     RunState.FAILED: frozenset(),
     RunState.INTERRUPTED: frozenset(),
@@ -31,15 +44,20 @@ TRANSITIONS: dict[RunState, frozenset[RunState]] = {
 STATE_LABELS = {
     RunState.QUEUED: "Queued",
     RunState.RUNNING: "Running",
+    RunState.PREPARING_WORKSPACE: "Preparing workspace",
+    RunState.AGENT_RUNNING: "Agent running",
+    RunState.CHECKS_RUNNING: "Checks running",
     RunState.SUCCEEDED: "Succeeded",
     RunState.FAILED: "Failed",
     RunState.INTERRUPTED: "Interrupted",
 }
 
-# Run kinds: a full analysis (which includes an Evidence Check) or an Evidence Check re-run on its own.
+# Run kinds: a full analysis (which includes an Evidence Check), an Evidence Check re-run on its own, and the
+# development of an approved proposal by the coding agent (Slice 8).
 KIND_ANALYSIS = "issue_analysis"
 KIND_EVIDENCE = "evidence_check"
-KIND_LABELS = {KIND_ANALYSIS: "Issue analysis", KIND_EVIDENCE: "Evidence check"}
+KIND_DEVELOPMENT = "development"
+KIND_LABELS = {KIND_ANALYSIS: "Issue analysis", KIND_EVIDENCE: "Evidence check", KIND_DEVELOPMENT: "Development"}
 
 
 class InvalidTransition(RuntimeError):

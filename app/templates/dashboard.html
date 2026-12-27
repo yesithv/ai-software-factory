@@ -75,6 +75,18 @@
         {% endif %}
       </li>
       <li>{{ worker_status(worker) }}</li>
+      <li>
+        {%- if development_worker.current_run -%}
+          <span class="status-dot status-ok" aria-hidden="true"></span>
+          <span><strong>Development worker</strong> — Running execution #{{ development_worker.current_run }}</span>
+        {%- elif development_worker.is_running or development_worker.autostart -%}
+          <span class="status-dot status-unknown" aria-hidden="true"></span>
+          <span><strong>Development worker</strong> — Idle (one development run at a time)</span>
+        {%- else -%}
+          <span class="status-dot status-error" aria-hidden="true"></span>
+          <span><strong>Development worker</strong> — Stopped</span>
+        {%- endif -%}
+      </li>
     </ul>
     {% set rl = view.result.rate_limit if view.result else None %}
     <p class="muted small">
@@ -119,7 +131,22 @@
       <span class="stat-value">{{ stats.pending_approval if stats else "—" }}</span><span class="stat-label">Proposals pending approval</span>
     </a>
   </div>
-  {% if stats and stats.approved_waiting %}<p class="small">Development of approved proposals is coming later. Update the Project board manually (automation coming later).</p>{% endif %}
+  {% if stats and stats.approved_waiting %}<p class="small">Open an approved Issue and click <strong>Start Approved Development</strong>. Update the Project board manually (automation coming later).</p>{% endif %}
+  {% if latest_development %}
+  {% set dev_run = latest_development.run %}
+  <div class="development-latest">
+    <h3 class="subheading">Latest development run</h3>
+    {% if dev_run.is_active %}
+      {{ ui.run_status_inline(dev_run) }}
+      <p class="small"><a href="{{ url_for('runs.detail', run_id=dev_run.id) }}">Execution #{{ dev_run.id }}</a> · Issue #{{ dev_run.issue_number }} {{ dev_run.issue_title or "" }}</p>
+    {% else %}
+      <p>{{ ui.run_state_badge(dev_run) }} <a href="{{ url_for('runs.detail', run_id=dev_run.id) }}">Execution #{{ dev_run.id }}</a> · Issue #{{ dev_run.issue_number }} {{ dev_run.issue_title or "" }}
+        <span class="muted small" title="{{ (dev_run.finished_at or dev_run.queued_at)|utc }}">{{ (dev_run.finished_at or dev_run.queued_at)|reltime }}</span>
+        {%- if latest_development.record and latest_development.record.ai_credits is not none %} · <span class="small">{{ latest_development.record.ai_credits|round(2) }} AI credits</span>{% endif %}
+      </p>
+    {% endif %}
+  </div>
+  {% endif %}
   <form method="post" action="{{ url_for('issues.check_approvals_batch') }}" class="card-actions" data-disable-on-submit>
     {{ ui.csrf_field() }}
     <input type="hidden" name="next" value="{{ url_for('dashboard.index') }}">
@@ -180,8 +207,8 @@
     <li class="pipeline-step is-available"><span class="step-title">AI analysis</span><span class="step-text">Local LLM proposal, run in the background</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step is-available"><span class="step-title">Evidence check</span><span class="step-text">Possible duplicates, resolved work and GitHub links (read-only)</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step is-available"><span class="step-title">Human approval</span><span class="step-text">Your Issue comment, verified by the Factory (read-only)</span>{{ ui.badge("Available", "success") }}</li>
-    <li class="pipeline-step"><span class="step-title">Automated development</span><span class="step-text">Coding agent in an isolated checkout</span>{{ ui.badge("Coming later", "neutral") }}</li>
-    <li class="pipeline-step"><span class="step-title">PR review</span><span class="step-text">Reviewed and merged by a human</span>{{ ui.badge("In GitHub", "info") }}</li>
+    <li class="pipeline-step is-available"><span class="step-title">Automated development</span><span class="step-text">Copilot CLI in an isolated worktree; checks run by the Factory</span>{{ ui.badge("Available", "success") }}</li>
+    <li class="pipeline-step"><span class="step-title">Pull request</span><span class="step-text">Opened with a separate bot identity, reviewed and merged by a human</span>{{ ui.badge("Coming later", "neutral") }}</li>
     <li class="pipeline-step"><span class="step-title">Deployment</span><span class="step-text">Existing GitHub Actions</span>{{ ui.badge("In GitHub", "info") }}</li>
   </ol>
 </section>

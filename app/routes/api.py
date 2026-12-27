@@ -17,6 +17,7 @@ def run_json(run: RunRecord, positions: dict[int, int]) -> dict:
     return {
         "id": run.id,
         "project": run.project_slug,
+        "kind": run.kind,
         "issue_number": run.issue_number,
         "state": run.state.value,
         "state_label": run.state_label,

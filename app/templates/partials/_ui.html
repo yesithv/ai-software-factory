@@ -79,13 +79,13 @@
 {%- endmacro %}
 
 {% macro run_state_badge(run, live=False) -%}
-{%- set kinds = {"queued": "neutral", "running": "info", "succeeded": "success", "failed": "danger", "interrupted": "warning"} -%}
+{%- set kinds = {"queued": "neutral", "running": "info", "preparing_workspace": "info", "agent_running": "info", "checks_running": "info", "succeeded": "success", "failed": "danger", "interrupted": "warning"} -%}
 <span class="badge badge-{{ kinds.get(run.state.value, 'neutral') }}"{% if live and run.is_active %} data-run-badge="{{ run.id }}"{% endif %}>{{ run.state_label }}</span>
 {%- endmacro %}
 
-{# A queued or running analysis or Evidence Check. app.js polls /api/runs for every [data-run-id][data-run-active] element. #}
+{# A queued or running analysis, Evidence Check or development run. app.js polls /api/runs for every [data-run-id][data-run-active] element. #}
 {% macro run_progress(run, position=None, note=None, done_url=None) -%}
-{%- set what = "Analysis" if run.is_analysis else "Evidence check" -%}
+{%- set what = "Analysis" if run.is_analysis else ("Development" if run.is_development else "Evidence check") -%}
 <div class="run-progress" role="status" aria-live="polite" data-run-id="{{ run.id }}" data-run-active{% if done_url %} data-run-done-url="{{ done_url }}"{% endif %}>
   <span class="spinner" aria-hidden="true"></span>
   <div class="run-progress-body">

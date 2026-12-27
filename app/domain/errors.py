@@ -77,7 +77,8 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
     ),
     "INTERRUPTED_BY_RESTART": ErrorInfo(
         "Interrupted by an application restart",
-        "The Factory stopped while this run was pending. Start the analysis again.",
+        "The Factory stopped while this run was pending. Start it again (a development run keeps its worktree for "
+        "inspection; discard it first).",
     ),
     "INVALID_INPUT": ErrorInfo(
         "Invalid input",
@@ -87,6 +88,55 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
         "Approvals could not be verified",
         "Nothing was recorded, so the proposal stays Not approved. Continue the discussion in a new Issue and "
         "analyze that one.",
+    ),
+    "APPROVAL_NOT_VALID": ErrorInfo(
+        "The proposal is not approved",
+        "Development starts only for the current proposal while its approval is verified from GitHub. Approve the "
+        "current proposal hash with a new /approve comment, click Check approvals, then start again.",
+    ),
+    "DEVELOPMENT_NOT_READY": ErrorInfo(
+        "This PC is not ready for development",
+        "Open Settings → Development readiness: install and sign in to GitHub Copilot CLI (/login), install Git and "
+        "the project's toolchain, and set FACTORY_WORKSPACES_DIR to a folder outside the Factory repository.",
+    ),
+    "DEVELOPMENT_BUSY": ErrorInfo(
+        "A development run is already in progress",
+        "Only one development run can run at a time. Wait for it to finish (see Executions), then start again.",
+    ),
+    "WORKSPACE_EXISTS": ErrorInfo(
+        "An earlier workspace still exists",
+        "Open the earlier development run and click Discard workspace (its artifacts are kept), then start again.",
+    ),
+    "WORKSPACE_FAILED": ErrorInfo(
+        "The workspace could not be prepared",
+        "Check your internet connection and that the repository and its development branch exist. Close programs "
+        "that use the workspace folder (for example a running flutter run), then try again.",
+    ),
+    "ISSUE_CHANGED": ErrorInfo(
+        "The Issue changed after the approval",
+        "The Issue was edited or closed, so the approved proposal no longer matches it. Analyze the Issue again and "
+        "approve the new proposal.",
+    ),
+    "CODING_AGENT_FAILED": ErrorInfo(
+        "The coding agent failed",
+        "Read the agent's logs below (stderr shows sign-in, quota and AI credit limit errors). Check that "
+        "'copilot' works in a terminal and that you are signed in with /login, then discard the workspace and "
+        "start again.",
+    ),
+    "CODING_AGENT_TIMEOUT": ErrorInfo(
+        "The coding agent took too long",
+        "The agent's process tree was stopped. Increase FACTORY_CODING_TIMEOUT_SECONDS if the task is large, then "
+        "discard the workspace and start again.",
+    ),
+    "CHECKS_FAILED": ErrorInfo(
+        "The project checks failed",
+        "The Factory ran the checks itself after the last agent attempt and they did not pass. Review the check "
+        "logs and the diff; discard the workspace and start again, or fix the change by hand.",
+    ),
+    "SCOPE_GUARD_FAILED": ErrorInfo(
+        "The change broke a safety rule",
+        "The agent committed, switched branches, touched protected files (.github/, CODEOWNERS) or added something "
+        "that looks like a secret. The change must not be used: review it, then discard the workspace.",
     ),
     "INTERNAL_ERROR": ErrorInfo(
         "Unexpected error",
@@ -125,6 +175,12 @@ class LLMError(FactoryError):
 
 class InputError(FactoryError):
     default_code = "INVALID_INPUT"
+
+
+class DevelopmentError(FactoryError):
+    """A development run cannot start or did not finish; the code selects the guidance shown to the owner."""
+
+    default_code = "INTERNAL_ERROR"
 
 
 class InvalidModelOutput(LLMError):

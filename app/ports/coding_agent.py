@@ -1,37 +1,23 @@
-"""Coding-agent port (planned for v0.3; intentionally not implemented in v0.1).
+"""Coding-agent port (Slice 8). `app.services.development.agent.CopilotCliRunner` implements it.
 
-A future runner (for example GitHub Copilot CLI in non-interactive mode, or another local agent)
-will receive an approved, immutable proposal and work in an isolated Git worktree. The Factory
-will never run untrusted edits in its own source directory, push to protected branches or merge.
+A runner receives the task prompt of an approved, immutable proposal and works in an isolated git worktree outside
+the Factory repository. It never commits, pushes or merges; the Factory runs the project checks itself afterwards.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
-
-
-@dataclass(frozen=True)
-class CodingTask:
-    repository: str
-    issue_number: int
-    base_branch: str
-    proposal_content_hash: str
-    instructions: str
-    allowed_commands: tuple[str, ...] = ()
-    time_limit_s: int = 1800
-
-
-@dataclass
-class CodingResult:
-    exit_code: int
-    changed_files: list[str] = field(default_factory=list)
-    stdout: str = ""
-    stderr: str = ""
+from typing import Any, Callable, Protocol
 
 
 class CodingAgentRunner(Protocol):
     name: str
+    executable: str
 
-    def run(self, task: CodingTask, workdir: Path) -> CodingResult: ...
+    def version(self, cwd: Path) -> str | None: ...
+
+    def run(self, prompt: str, *, worktree: Path, attempt_dir: Path, run_dir: Path, shell_tools: tuple[str, ...],
+            timeout_s: float, attachments: list[Path] | None = None,
+            on_start: Callable[[int], None] | None = None) -> Any:
+        """One new agent session in `worktree`; logs, transcript and usage go to `attempt_dir`."""
+        ...

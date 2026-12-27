@@ -14,6 +14,7 @@ SCHEMA = {"type": "object", "properties": {"summary": {"type": "string"}}, "requ
 
 
 def provider_with(handler, **kwargs) -> OllamaProvider:
+    kwargs.setdefault("retry_delay_s", 0)
     return OllamaProvider(transport=httpx.MockTransport(handler), **kwargs)
 
 
@@ -96,6 +97,47 @@ def test_complete_json_maps_failures_to_error_codes(handler, code):
         provider_with(handler).complete_json(MESSAGES, SCHEMA)
     assert excinfo.value.code == code
     assert excinfo.value.info.guidance
+
+
+CHAT_OK = {"model": "llama3.2:latest", "message": {"role": "assistant", "content": '{"summary": "ok"}'}}
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError("connection refused"), httpx.ReadError("connection reset"),
+                                   httpx.RemoteProtocolError("server disconnected")],
+                         ids=["refused", "reset", "disconnected"])
+def test_a_dropped_connection_is_retried_once(error):
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if len(calls) == 1:
+            raise error
+        return httpx.Response(200, json=CHAT_OK)
+
+    assert provider_with(handler).complete_json(MESSAGES, SCHEMA).content == '{"summary": "ok"}'
+    assert calls == ["/api/chat", "/api/chat"]
+
+
+def test_a_second_connection_error_or_a_timeout_is_not_retried_again():
+    calls = []
+
+    def refused(request):
+        calls.append(request.url.path)
+        raise httpx.ConnectError("connection refused", request=request)
+
+    with pytest.raises(LLMError) as excinfo:
+        provider_with(refused).complete_json(MESSAGES, SCHEMA)
+    assert excinfo.value.code == "LLM_UNAVAILABLE" and len(calls) == 2
+
+    calls.clear()
+
+    def slow(request):
+        calls.append(request.url.path)
+        raise httpx.ReadTimeout("slow", request=request)
+
+    with pytest.raises(LLMError) as excinfo:
+        provider_with(slow).complete_json(MESSAGES, SCHEMA)
+    assert excinfo.value.code == "LLM_TIMEOUT" and len(calls) == 1
 
 
 def test_server_error_detail_is_kept_for_diagnosis():

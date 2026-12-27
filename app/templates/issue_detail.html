@@ -68,7 +68,7 @@
   </section>
 
   <div class="analysis-column">
-    {% if proposal and approval %}{{ approval_ui.approval_card(issue, approval) }}{% endif %}
+    {% if proposal and approval %}{{ approval_ui.approval_card(issue, approval, development) }}{% endif %}
 
     {{ analysis.analysis_panel(issue, proposal, outdated, model, active_run, queue_position, evidence, approval) }}
 

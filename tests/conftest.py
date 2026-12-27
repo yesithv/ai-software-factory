@@ -9,9 +9,10 @@ from __future__ import annotations
 import json
 import re
 import socket
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import pytest
 
@@ -23,6 +24,8 @@ from app.schemas.approval import IssueComment
 from app.schemas.evidence import GitHubItem, SearchResult, TimelineLinks
 from app.schemas.issue import GitHubStatus, IssueListResult, IssueSnapshot, RateLimitInfo
 from app.schemas.project_status import ProjectBoard, ProjectFieldInfo, ProjectInfo, ProjectItemStatus, TokenInfo
+from app.services.development import process as process_module
+from app.services.development.process import ProcessResult
 from app.services.evidence import normalize
 
 CSRF_TEST_TOKEN = "test-csrf-token"
@@ -330,6 +333,79 @@ def _block_network(request, monkeypatch):
     monkeypatch.setattr(socket, "create_connection", guard)
 
 
+@pytest.fixture(autouse=True)
+def _block_processes(request, monkeypatch):
+    """Offline tests never start real programs (above all the Copilot CLI, which costs AI credits). A test can allow
+    local programs by name with @pytest.mark.local_processes("git", "python")."""
+    if request.node.get_closest_marker("live"):
+        return
+    marker = request.node.get_closest_marker("local_processes")
+    allowed = frozenset(name.lower() for name in (marker.args if marker else ()))
+    monkeypatch.setattr(process_module, "ALLOWED_EXECUTABLES_FOR_TESTS", allowed)
+
+
+class FakeProcessRunner:
+    """Scripted ProcessRunner. Handlers are keyed by executable name (git, copilot, flutter) and receive a Call;
+    they return a ProcessResult or (exit_code, stdout). Unscripted commands succeed with empty output."""
+
+    TOOLS = {"copilot": r"C:\fake\copilot.exe", "git": r"C:\fake\git.exe", "flutter": r"C:\fake\flutter\bin\flutter.bat"}
+
+    def __init__(self) -> None:
+        self.calls: list[FakeCall] = []
+        self.missing: set[str] = set()
+        self.handlers: dict[str, Callable[[FakeCall], Any]] = {}
+        self.versions = {"copilot": "GitHub Copilot CLI 1.0.129.", "git": "git version 2.45.1.windows.1",
+                         "flutter": '{"frameworkVersion": "3.44.8", "channel": "stable"}'}
+
+    def which(self, name: str, env: dict[str, str]) -> str | None:
+        stem = Path(name).stem.lower()
+        return None if stem in self.missing else self.TOOLS.get(stem, rf"C:\fake\{name}.exe")
+
+    def run(self, args, *, cwd, env, timeout_s, stdin_text=None, stdout_path=None, stderr_path=None,
+            merge_stderr=False, on_start=None) -> ProcessResult:
+        call = FakeCall(list(args), Path(cwd), dict(env), timeout_s, stdin_text, stdout_path, stderr_path)
+        self.calls.append(call)
+        stem = Path(args[0]).stem.lower()
+        if stem in self.missing:
+            return ProcessResult(exit_code=None, duration_ms=0, error=f"{args[0]} was not found on PATH.")
+        if on_start:
+            on_start(4242)
+        handler = self.handlers.get(stem)
+        if args[1:2] == ["--version"]:
+            outcome = (0, self.versions.get(stem, ""))
+        elif handler is not None:
+            outcome = handler(call)
+        else:
+            outcome = (0, "")
+        if not isinstance(outcome, ProcessResult):
+            code, output = outcome
+            outcome = ProcessResult(exit_code=code, duration_ms=7, stdout=output, pid=4242)
+        if stdout_path is not None:
+            Path(stdout_path).write_text(outcome.stdout, encoding="utf-8")
+        if stderr_path is not None:
+            Path(stderr_path).write_text(outcome.stderr, encoding="utf-8")
+        return outcome
+
+    def commands(self, stem: str) -> list[list[str]]:
+        return [call.args for call in self.calls if Path(call.args[0]).stem.lower() == stem]
+
+
+@dataclass
+class FakeCall:
+    args: list[str]
+    cwd: Path
+    env: dict[str, str]
+    timeout_s: float
+    stdin_text: str | None
+    stdout_path: Path | None
+    stderr_path: Path | None
+
+
+@pytest.fixture
+def fake_processes() -> FakeProcessRunner:
+    return FakeProcessRunner()
+
+
 @pytest.fixture
 def projects_file(tmp_path: Path) -> Path:
     path = tmp_path / "projects.json"
@@ -344,6 +420,7 @@ def settings(tmp_path: Path, projects_file: Path) -> Settings:
         projects_file=projects_file,
         secret_key="test-secret-key",
         github_token=None,
+        workspaces_dir=tmp_path / "workspaces",
         start_worker=False,
         testing=True,
     )
@@ -370,8 +447,9 @@ def fake_llm() -> FakeLLMProvider:
 
 
 @pytest.fixture
-def app(settings, fake_github, fake_llm):
-    application = create_app(settings, github_reader=fake_github, llm_provider=fake_llm)
+def app(settings, fake_github, fake_llm, fake_processes):
+    application = create_app(settings, github_reader=fake_github, llm_provider=fake_llm,
+                             process_runner=fake_processes)
     yield application
     application.extensions["factory"].close()
 

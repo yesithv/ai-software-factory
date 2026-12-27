@@ -1,0 +1,225 @@
+{% extends "base.html" %}
+{% block title %}Execution #{{ run.id }}{% endblock %}
+
+{% macro issue_link(label, kind="btn-secondary") -%}
+{%- set target = url_for('issues.detail', number=run.issue_number) -%}
+{%- if active_project and active_project.slug == run.project_slug -%}
+<a class="btn {{ kind }}" href="{{ target }}">{{ label }}</a>
+{%- else -%}
+<form method="post" action="{{ url_for('projects.activate') }}" class="inline-form">
+  {{ ui.csrf_field() }}
+  <input type="hidden" name="slug" value="{{ run.project_slug }}">
+  <input type="hidden" name="next" value="{{ target }}">
+  <button class="btn {{ kind }}" type="submit">{{ label }} <span class="small">(switches to {{ run.project_name }})</span></button>
+</form>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro artifact_link(name, label) -%}
+{%- if name in artifact_names -%}<a href="{{ url_for('runs.artifact', run_id=run.id, name=name) }}">{{ label }}</a>{%- else -%}<span class="muted">{{ label }}</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro check_table(checks, caption) -%}
+<div class="table-wrap table-inner">
+  <table class="table table-responsive">
+    <caption class="visually-hidden">{{ caption }}</caption>
+    <thead><tr><th scope="col">Check</th><th scope="col">Result</th><th scope="col">Duration</th><th scope="col">Log</th></tr></thead>
+    <tbody>
+      {% for check in checks %}
+      <tr>
+        <td data-label="Check" class="cell-primary"><code>{{ check.name }}</code></td>
+        <td data-label="Result">{{ ui.badge(check.label[0], check.label[1]) }}{% if check.exit_code is not none and not check.passed %} <span class="muted small">exit code {{ check.exit_code }}</span>{% endif %}</td>
+        <td data-label="Duration">{{ check.duration_ms|duration }}</td>
+        <td data-label="Log">{{ artifact_link(check.log, "Full log") }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{%- endmacro %}
+
+{% block content %}
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="{{ url_for('runs.index') }}">Executions</a> <span aria-hidden="true">/</span> <span>#{{ run.id }}</span></nav>
+<div class="page-header">
+  <div>
+    <h1>Execution #{{ run.id }} {{ ui.run_state_badge(run) }}</h1>
+    <p class="page-subtitle">Development of <span class="issue-number">#{{ run.issue_number }}</span> {{ run.issue_title or "" }} in {{ run.project_name }}, by the coding agent.</p>
+  </div>
+  <div class="page-actions">{{ issue_link("Open issue") }}</div>
+</div>
+
+{% if run.is_active %}
+  {{ ui.run_progress(run, None, "The coding agent and the project checks run in the background; this page updates when the run ends. One development run at a time.") }}
+{% endif %}
+
+{% if run.failure %}
+  {{ ui.error_panel(run.failure, "This development run was interrupted" if run.state.value == "interrupted" else "This development run failed") }}
+{% elif run.state.value == "succeeded" %}
+<div class="banner banner-success" role="status">
+  {{ ui.icon("check") }}
+  <p><strong>Ready for your review.</strong> The project checks passed when the Factory ran them itself. The changes are left uncommitted in the worktree; nothing was pushed or published.</p>
+</div>
+{% endif %}
+
+{% if record and record.guard_failures %}
+<div class="banner banner-error" role="alert">
+  {{ ui.icon("alert") }}
+  <div>
+    <p><strong>Safety rules failed.</strong> Do not use this change.</p>
+    <ul class="plain-list">{% for item in record.guard_failures %}<li>{{ item }}</li>{% endfor %}</ul>
+  </div>
+</div>
+{% endif %}
+{% if record and record.warnings %}
+<div class="banner banner-warning" role="status">
+  {{ ui.icon("alert") }}
+  <div>
+    <p><strong>{{ record.warnings|length }} warning{{ "" if record.warnings|length == 1 else "s" }} to review</strong></p>
+    <ul class="plain-list">{% for item in record.warnings %}<li>{{ item }}</li>{% endfor %}</ul>
+  </div>
+</div>
+{% endif %}
+
+{% if not record %}
+  {% call ui.empty_state("No development details", "This execution has no stored development record.") %}{% endcall %}
+{% else %}
+<div class="grid grid-2">
+  <section class="card" aria-labelledby="workspace-heading">
+    <div class="card-header">
+      <h2 id="workspace-heading">Workspace</h2>
+      {% if record.workspace_state == "present" %}{{ ui.badge("Worktree kept", "info") }}{% elif record.workspace_state == "discarded" %}{{ ui.badge("Discarded", "neutral") }}{% else %}{{ ui.badge("Not created", "neutral") }}{% endif %}
+    </div>
+    <dl class="meta-list">
+      <div><dt>Base</dt><dd><code>origin/{{ record.base_branch }}</code>{% if record.base_sha %} at <code class="hash" title="{{ record.base_sha }}">{{ record.base_sha[:12] }}</code>{% else %} <span class="muted">(not fetched yet)</span>{% endif %}</dd></div>
+      <div><dt>Branch</dt><dd>{% if record.branch %}<code>{{ record.branch }}</code> <span class="muted small">local only</span>{% else %}<span class="muted">Not created</span>{% endif %}</dd></div>
+      <div><dt>Worktree</dt><dd>{% if record.worktree_path %}<code class="path">{{ record.worktree_path }}</code>{% else %}<span class="muted">Not created</span>{% endif %}</dd></div>
+      <div><dt>Approval hash</dt><dd><code class="hash">{{ record.approval_hash }}</code>{% if record.approval_comment_url %} · {{ ui.external_link(record.approval_comment_url, "Approval comment") }}{% endif %}</dd></div>
+      <div><dt>Approved proposal</dt><dd><a href="{{ url_for('issues.proposal', number=run.issue_number, proposal_id=record.proposal_id, _anchor='analysis') }}">View the proposal</a></dd></div>
+      <div><dt>Diff SHA-256</dt><dd>{% if record.diff_sha256 %}<code class="hash" title="SHA-256 of diff.patch, the immutable development result">{{ record.diff_sha256[:16] }}…</code>{% else %}<span class="muted">No diff yet</span>{% endif %}</dd></div>
+    </dl>
+    <div class="card-actions">
+      {% if record.has_workspace and not run.is_active %}
+      <form method="post" action="{{ url_for('runs.discard', run_id=run.id) }}" data-disable-on-submit>
+        {{ ui.csrf_field() }}
+        <button class="btn btn-secondary" type="submit" data-busy-text="Removing the worktree…">Discard workspace</button>
+      </form>
+      {% endif %}
+      <button type="button" class="btn btn-primary" disabled aria-disabled="true" aria-describedby="open-pr-later">Open pull request</button>
+      <span id="open-pr-later">{{ ui.badge("Coming later", "neutral", "Opening the pull request with a separate bot identity comes in a later slice") }}</span>
+    </div>
+    {% if record.has_workspace %}<p class="muted small">Discard workspace removes the worktree and its local branch. Logs, transcript and diff are kept.</p>{% endif %}
+  </section>
+
+  <section class="card" aria-labelledby="agent-heading">
+    <div class="card-header"><h2 id="agent-heading">Agent and cost</h2></div>
+    <dl class="meta-list">
+      <div><dt>Coding agent</dt><dd>GitHub Copilot CLI{% if record.cli_version %} <code>{{ record.cli_version }}</code>{% endif %}</dd></div>
+      <div><dt>Model</dt><dd>{{ record.model_text }}</dd></div>
+      <div><dt>Attempts</dt><dd>{{ record.attempts|length }}{% if run.is_active %} so far{% endif %}</dd></div>
+      <div><dt>Agent time</dt><dd>{{ record.total_agent_ms|duration if record.attempts else "—" }}</dd></div>
+      <div><dt>Total duration</dt><dd>{{ run.duration_ms|duration }}</dd></div>
+      <div><dt>AI credits</dt><dd>{% if record.ai_credits is not none %}<strong>{{ record.ai_credits|round(2) }}</strong>{% else %}<span class="muted">Not reported yet</span>{% endif %} <span class="muted small">limit {{ max_ai_credits }} per attempt</span></dd></div>
+      <div><dt>Started</dt><dd>{{ run.started_at|utc if run.started_at else "Not started" }}</dd></div>
+      <div><dt>Finished</dt><dd>{{ run.finished_at|utc if run.finished_at else "Not finished" }}</dd></div>
+    </dl>
+  </section>
+</div>
+
+{% if record.has_workspace and record.worktree_path and profile and profile.preview_commands %}
+<section class="card visual-check" aria-labelledby="visual-heading">
+  <h2 id="visual-heading">Visual check</h2>
+  <p class="small">Preview the change locally in PowerShell, then open <code>http://localhost:8080</code> in your browser. Stop the preview with <kbd>q</kbd> or <kbd>Ctrl+C</kbd> before you discard the workspace.</p>
+  <pre class="command-block"><code>cd "{{ record.worktree_path }}"
+{% for command in profile.preview_commands %}{{ command }}{% if not loop.last %}
+{% endif %}{% endfor %}</code></pre>
+</section>
+{% endif %}
+
+{% if record.checks %}
+<section class="card" aria-labelledby="checks-heading">
+  <div class="card-header">
+    <h2 id="checks-heading">Project checks</h2>
+    {% if record.checks_passed %}{{ ui.badge("All passed", "success") }}{% else %}{{ ui.badge("Not passing", "danger") }}{% endif %}
+  </div>
+  <p class="muted small">Run by the Factory itself in the worktree after the last agent attempt (the agent's own claims are not trusted).</p>
+  {{ check_table(record.checks, "Project checks after the last attempt") }}
+  {% for check in record.checks if check.tail %}
+  <details class="help">
+    <summary>Last lines of <code>{{ check.name }}</code></summary>
+    <pre class="raw-output">{{ check.tail }}</pre>
+  </details>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if record.attempts %}
+<section class="card" aria-labelledby="attempts-heading">
+  <h2 id="attempts-heading">Agent attempts</h2>
+  <ol class="attempt-list">
+    {% for attempt in record.attempts %}
+    <li>
+      <div class="attempt-main">
+        <strong>Attempt {{ attempt.number }}</strong> {{ ui.badge(attempt.label[0], attempt.label[1]) }}
+        <span class="muted small">{% if attempt.exit_code is not none %}exit code {{ attempt.exit_code }} · {% endif %}{{ attempt.duration_ms|duration }}{% if attempt.ai_credits is not none %} · {{ attempt.ai_credits|round(2) }} AI credits{% endif %}</span>
+      </div>
+      {% if attempt.retry_context %}<p class="small muted">New session with the original task plus the last lines of the failed checks.</p>{% endif %}
+      {% if attempt.checks %}<p class="small">Checks: {% for check in attempt.checks %}<code>{{ check.name }}</code> {{ ui.badge(check.label[0], check.label[1]) }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+      <p class="small attempt-files">
+        {{ artifact_link(attempt.folder ~ "/prompt.md", "Prompt") }} ·
+        {{ artifact_link(attempt.folder ~ "/stdout.log", "Agent output") }} ·
+        {{ artifact_link(attempt.folder ~ "/stderr.log", "Errors (stderr)") }} ·
+        {{ artifact_link(attempt.folder ~ "/session.md", "Transcript") }} ·
+        {{ artifact_link(attempt.folder ~ "/usage.json", "Usage") }}
+      </p>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}
+
+{% if record.changed_files or diff %}
+<section class="card" aria-labelledby="diff-heading">
+  <div class="card-header">
+    <h2 id="diff-heading">Changes</h2>
+    <span class="muted small">{{ record.changed_files|length }} file{{ "" if record.changed_files|length == 1 else "s" }} · +{{ record.lines_added }} −{{ record.lines_removed }} · uncommitted</span>
+  </div>
+  {% if record.changed_files %}
+  <ul class="changed-files">
+    {% for item in record.changed_files %}
+    <li><code class="path">{{ item.path }}</code> <span class="muted small">{{ item.status_label }}</span> {% if item.added is not none %}<span class="diff-count-add">+{{ item.added }}</span> <span class="diff-count-del">−{{ item.removed or 0 }}</span>{% else %}<span class="muted small">binary</span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if diff %}
+  <details class="diff-details" open>
+    <summary>Unified diff against <code>{{ (record.base_sha or "")[:12] }}</code>{% if diff.truncated %} (first part only){% endif %}</summary>
+    <pre class="diff-view"><code>{% for line in diff.text.splitlines() %}<span class="{{ line|diff_class }}">{{ line }}</span>
+{% endfor %}</code></pre>
+    {% if diff.truncated %}<p class="small">The diff is too long to show here. {{ artifact_link("diff.patch", "Open the full diff.patch") }}</p>{% endif %}
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if summary %}
+<section class="card" aria-labelledby="summary-heading">
+  <div class="card-header">
+    <h2 id="summary-heading">Agent's final summary</h2>
+    {{ ui.badge("AI-generated", "ai") }}
+  </div>
+  <p class="muted small">Untrusted text from the coding agent{% if summary.truncated %} (last part only){% endif %}. The check results above come from the Factory's own run.</p>
+  <pre class="raw-output">{{ summary.text }}</pre>
+</section>
+{% endif %}
+
+{% if artifacts %}
+<section class="card" aria-labelledby="artifacts-heading">
+  <h2 id="artifacts-heading">Logs and artifacts</h2>
+  <p class="muted small">Stored in <code class="path">{{ record.run_dir }}</code>, outside the worktree. Shown as plain text.</p>
+  <ul class="artifact-list">
+    {% for item in artifacts %}<li><a href="{{ url_for('runs.artifact', run_id=run.id, name=item.name) }}"><code>{{ item.name }}</code></a> <span class="muted small">{{ item.size|filesize }}</span></li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

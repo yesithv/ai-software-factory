@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import httpx
 
@@ -18,6 +18,8 @@ log = get_logger("ollama")
 ALLOWED_ENDPOINTS = frozenset({("GET", "/api/version"), ("GET", "/api/tags"), ("POST", "/api/chat")})
 
 DEFAULT_OPTIONS: dict[str, Any] = {"temperature": 0, "seed": 42, "num_ctx": 8192, "num_predict": 3072}
+# Connection refused or reset (not timeouts): retried once.
+RETRYABLE_CONNECTION_ERRORS = (httpx.ConnectError, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError)
 
 
 def _enforce_allowed_endpoint(request: httpx.Request) -> None:
@@ -46,11 +48,15 @@ class OllamaProvider:
         allow_remote: bool = False,
         options: dict[str, Any] | None = None,
         transport: httpx.BaseTransport | None = None,
+        retry_delay_s: float = 1.0,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._model = model
         self._timeout_s = timeout_s
         self._health_timeout_s = health_timeout_s
+        self._retry_delay_s = retry_delay_s
+        self._sleep = sleep
         self._options = {**DEFAULT_OPTIONS, **(options or {})}
         self._client = httpx.Client(
             base_url=self._base_url,
@@ -144,15 +150,26 @@ class OllamaProvider:
             kwargs["json"] = json
         if timeout is not None:
             kwargs["timeout"] = timeout
-        try:
-            response = self._client.request(method, path, **kwargs)
-        except httpx.TimeoutException as exc:
-            limit = timeout or self._timeout_s
-            raise LLMError(f"Ollama did not respond within {limit:g} seconds.", code="LLM_TIMEOUT") from exc
-        except httpx.HTTPError as exc:
-            raise LLMError(
-                f"Could not connect to Ollama at {self._base_url} ({exc.__class__.__name__}).", code="LLM_UNAVAILABLE"
-            ) from exc
+        for attempt in (1, 2):
+            try:
+                response = self._client.request(method, path, **kwargs)
+                break
+            except httpx.TimeoutException as exc:  # never retried: the model may still be working
+                limit = timeout or self._timeout_s
+                raise LLMError(f"Ollama did not respond within {limit:g} seconds.", code="LLM_TIMEOUT") from exc
+            except RETRYABLE_CONNECTION_ERRORS as exc:
+                if attempt == 1:
+                    # A VPN or network change can drop the local connection once; retry a single time.
+                    log.warning("Connection to Ollama failed (%s); retrying once", exc.__class__.__name__)
+                    self._sleep(self._retry_delay_s)
+                    continue
+                raise LLMError(
+                    f"Could not connect to Ollama at {self._base_url} ({exc.__class__.__name__}).",
+                    code="LLM_UNAVAILABLE") from exc
+            except httpx.HTTPError as exc:
+                raise LLMError(
+                    f"Could not connect to Ollama at {self._base_url} ({exc.__class__.__name__}).", code="LLM_UNAVAILABLE"
+                ) from exc
 
         if response.status_code == 200:
             return response

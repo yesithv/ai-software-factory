@@ -333,8 +333,9 @@ def test_runs_api_reports_queue_positions_and_results(client):
     assert response.headers["Cache-Control"] == "no-store"
     first, second = response.get_json()["runs"]
     assert first == {
-        "id": 1, "project": "demo", "issue_number": 84, "state": "queued", "state_label": "Queued",
-        "is_active": True, "queue_position": 1, "status_text": "Waiting in the queue (position 1)",
+        "id": 1, "project": "demo", "kind": "issue_analysis", "issue_number": 84, "state": "queued",
+        "state_label": "Queued", "is_active": True, "queue_position": 1,
+        "status_text": "Waiting in the queue (position 1)",
         "progress": None, "duration_ms": None, "proposal_id": None, "error_code": None, "error_message": None,
         "detail_url": "/executions/1",
     }

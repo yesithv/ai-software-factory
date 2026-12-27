@@ -10,7 +10,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..domain.errors import ErrorInfo, FactoryError, error_info
-from ..domain.states import ACTIVE_STATES, KIND_ANALYSIS, KIND_LABELS, STATE_LABELS, RunState, ensure_transition
+from ..domain.states import (ACTIVE_STATES, IN_PROGRESS_STATES, KIND_ANALYSIS, KIND_DEVELOPMENT, KIND_EVIDENCE,
+                             KIND_LABELS, STATE_LABELS, RunState, ensure_transition)
 from ..logging_setup import get_logger
 from .database import Database
 from .models import ProjectRow, RunRow, utcnow
@@ -81,6 +82,10 @@ class RunRecord:
         return self.kind == KIND_ANALYSIS
 
     @property
+    def is_development(self) -> bool:
+        return self.kind == KIND_DEVELOPMENT
+
+    @property
     def is_active(self) -> bool:
         return self.state in ACTIVE_STATES
 
@@ -99,9 +104,10 @@ class RunRecord:
         """One short English sentence describing where the run is, used by pages and the polling API."""
         if self.state == RunState.QUEUED:
             return f"Waiting in the queue (position {queue_position})" if queue_position else "Waiting in the queue"
-        if self.state == RunState.RUNNING:
+        if self.state in IN_PROGRESS_STATES:
             step = (self.progress or "").strip()
-            return f"Running: {step[:1].lower()}{step[1:]}" if step else "Running"
+            label = "Running" if self.state == RunState.RUNNING else STATE_LABELS[self.state]
+            return f"{label}: {step[:1].lower()}{step[1:]}" if step else label
         if self.state == RunState.SUCCEEDED:
             return "Succeeded"
         if self.state == RunState.FAILED:
@@ -180,7 +186,7 @@ class RunRepository:
                 session.flush()
                 return _record(row, session.get(ProjectRow, project_id))
         except IntegrityError as exc:
-            what = "an analysis" if kind == KIND_ANALYSIS else "an Evidence Check"
+            what = {KIND_ANALYSIS: "an analysis", KIND_EVIDENCE: "an Evidence Check"}.get(kind, "a development run")
             raise DuplicateRunError(
                 f"Issue #{issue_number} already has {what} in progress.", detail="active run exists"
             ) from exc
@@ -189,10 +195,22 @@ class RunRepository:
         now = utcnow()
         return self._transition(run_id, RunState.RUNNING, started_at=now, progress="Starting")
 
+    def advance(self, run_id: int, state: RunState, progress: str | None = None) -> RunRecord:
+        """Move a development run to its next in-progress state (the first move also sets the start time)."""
+        with self._db.session() as session:
+            row = self._load(session, run_id)
+            ensure_transition(row.state, state)
+            row.state = state.value
+            if row.started_at is None:
+                row.started_at = utcnow()
+            row.progress = (progress or "")[:200] or None
+            session.flush()
+            return _record(row, session.get(ProjectRow, row.project_id))
+
     def set_progress(self, run_id: int, message: str) -> None:
         with self._db.session() as session:
             row = session.get(RunRow, run_id)
-            if row is not None and row.state == RunState.RUNNING.value:
+            if row is not None and row.state in {state.value for state in IN_PROGRESS_STATES}:
                 row.progress = message[:200]
 
     def succeed(self, run_id: int, *, proposal_id: str | None, attempts: int, warnings_count: int,
@@ -243,8 +261,8 @@ class RunRepository:
             return [_record(run, project) for run, project in rows]
 
     def list(self, *, project_slug: str | None = None, states: set[RunState] | None = None,
-             batch_id: str | None = None, limit: int = 50, offset: int = 0) -> list[RunRecord]:
-        query = self._filtered(self._query(), project_slug, states, batch_id)
+             batch_id: str | None = None, kind: str | None = None, limit: int = 50, offset: int = 0) -> list[RunRecord]:
+        query = self._filtered(self._query(), project_slug, states, batch_id, kind)
         with self._db.session() as session:
             rows = session.execute(query.order_by(RunRow.id.desc()).limit(limit).offset(offset)).all()
             return [_record(run, project) for run, project in rows]
@@ -272,12 +290,22 @@ class RunRepository:
         return {run.issue_number: run for run in reversed(runs) if kind is None or run.kind == kind}
 
     def queue_positions(self) -> dict[int, int]:
-        """Position (1 = next) of every queued run. The worker processes runs in id order."""
+        """Position (1 = next) of every queued analysis or Evidence Check. The analysis worker processes runs in id
+        order; development runs have their own one-slot queue and no position."""
         with self._db.session() as session:
             ids = session.scalars(
-                select(RunRow.id).where(RunRow.state == RunState.QUEUED.value).order_by(RunRow.id)
+                select(RunRow.id).where(RunRow.state == RunState.QUEUED.value, RunRow.kind != KIND_DEVELOPMENT)
+                .order_by(RunRow.id)
             ).all()
         return {run_id: index for index, run_id in enumerate(ids, start=1)}
+
+    def active_development(self) -> RunRecord | None:
+        """The development run that is queued or in progress anywhere in the Factory, if any."""
+        query = self._query().where(RunRow.kind == KIND_DEVELOPMENT,
+                                    RunRow.state.in_([state.value for state in ACTIVE_STATES]))
+        with self._db.session() as session:
+            result = session.execute(query.order_by(RunRow.id.desc()).limit(1)).first()
+            return _record(*result) if result else None
 
     # ------------------------------------------------------------------ internals
 
@@ -286,13 +314,16 @@ class RunRepository:
         return select(RunRow, ProjectRow).join(ProjectRow, ProjectRow.id == RunRow.project_id)
 
     @staticmethod
-    def _filtered(query, project_slug: str | None, states: set[RunState] | None, batch_id: str | None = None):
+    def _filtered(query, project_slug: str | None, states: set[RunState] | None, batch_id: str | None = None,
+                  kind: str | None = None):
         if project_slug:
             query = query.where(ProjectRow.slug == project_slug)
         if states:
             query = query.where(RunRow.state.in_([state.value for state in states]))
         if batch_id:
             query = query.where(RunRow.batch_id == batch_id)
+        if kind:
+            query = query.where(RunRow.kind == kind)
         return query
 
     def _transition(self, run_id: int, target: RunState, **values) -> RunRecord:

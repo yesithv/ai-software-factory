@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
 from ..container import services
@@ -12,6 +14,7 @@ from ._helpers import active_project, safe_next_url
 
 bp = Blueprint("issues", __name__, url_prefix="/issues")
 
+APPROVAL_HASH_RE = re.compile(r"[0-9a-f]{6,64}")
 ATTENTION_STATES = {RunState.FAILED, RunState.INTERRUPTED}
 ANALYSIS_FILTERS = {
     "": "All issues",
@@ -155,6 +158,7 @@ def _render_detail(number: int, *, proposal_id: str | None, evidence_id: int | N
     if (evidence_run and evidence_run.state in ATTENTION_STATES and evidence_id is None
             and (not evidence_history or evidence_run.queued_at > evidence_history[0].created_at)):
         evidence_failed = evidence_run
+    approval = svc.approvals.view(project.slug, shown, issue) if shown else None
     return render_template(
         "issue_detail.html",
         project=project,
@@ -176,8 +180,30 @@ def _render_detail(number: int, *, proposal_id: str | None, evidence_id: int | N
         evidence_queue_position=svc.runs.queue_positions().get(evidence_active.id) if evidence_active else None,
         evidence_failed_run=evidence_failed,
         project_status=svc.project_status.issue_status(project, number),
-        approval=svc.approvals.view(project.slug, shown, issue) if shown else None,
+        approval=approval,
+        development=svc.development.panel(project, number, bool(approval and approval.is_approved)),
     )
+
+
+@bp.post("/<int:number>/develop")
+def start_development(number: int):
+    """Re-verify the approval on GitHub (read-only), then queue a development run with the coding agent."""
+    project = active_project()
+    if project is None:
+        flash("Add a project before starting development.", "error")
+        return redirect(url_for("projects.index"))
+    approval_hash = request.form.get("approval_hash", "").strip().lower()
+    if not APPROVAL_HASH_RE.fullmatch(approval_hash):
+        flash("The form did not include a valid approval hash. Reload the page and try again.", "error")
+        return redirect(url_for("issues.detail", number=number, _anchor="approval"))
+    try:
+        run = services().development.start(project, number, approval_hash)
+    except FactoryError as exc:
+        flash(_error_text(exc), "error")
+        return redirect(url_for("issues.detail", number=number, _anchor="approval"))
+    flash(f"Approval verified on GitHub. Development of issue #{number} started as execution #{run.id}. "
+          "This page updates as it progresses; nothing is pushed or published.", "success")
+    return redirect(url_for("runs.detail", run_id=run.id))
 
 
 @bp.post("/<int:number>/approvals")
@@ -260,7 +286,7 @@ def analyze(number: int):
     try:
         run = svc.scheduler.request_analysis(project, number)
     except DuplicateRunError:
-        existing = svc.runs.latest_for_issue(project.slug, number)
+        existing = svc.runs.latest_for_issue(project.slug, number, kind=KIND_ANALYSIS)
         suffix = f" (execution #{existing.id})" if existing else ""
         flash(f"Issue #{number} already has an analysis in progress{suffix}. Its progress is shown below.", "info")
         return redirect(url_for("issues.detail", number=number, _anchor="analysis"))

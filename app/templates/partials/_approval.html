@@ -34,7 +34,54 @@
 <span class="muted small">by {{ actor(record.actor_login) }} · posted <span title="{{ record.comment_created_at|utc }}">{{ record.comment_created_at|reltime }}</span>{% if record.comment_url %} · {{ ui.external_link(record.comment_url, "Comment") }}{% endif %}</span>
 {%- endmacro %}
 
-{% macro approval_card(issue, approval) -%}
+{% macro start_development(issue, approval, development) -%}
+<div class="development-start">
+  {% if development and development.can_start %}
+  <form method="post" action="{{ url_for('issues.start_development', number=issue.number) }}" class="approval-start" data-disable-on-submit>
+    {{ ui.csrf_field() }}
+    <input type="hidden" name="approval_hash" value="{{ approval.approval_hash }}">
+    <button class="btn btn-primary btn-wrap" type="submit" data-busy-text="Verifying the approval on GitHub…">{{ ui.icon("spark") }}<span>Start Approved Development</span></button>
+  </form>
+  <p class="small">The Factory first checks the approval on GitHub again (read-only). Then GitHub Copilot CLI works in an isolated worktree of <code>origin/{{ development.dev_branch }}</code>, and the Factory runs the project checks itself. Nothing is committed, pushed or published.</p>
+  <p class="muted small">Costs AI credits from your Copilot plan: at most {{ development.max_ai_credits }} per agent attempt, up to {{ development.max_attempts }} attempt{{ "" if development.max_attempts == 1 else "s" }}.</p>
+  {% else %}
+  <div class="approval-start">
+    <button type="button" class="btn btn-primary btn-wrap" disabled aria-disabled="true" aria-describedby="start-blocked">Start Approved Development</button>
+  </div>
+  <div class="banner banner-warning" role="status" id="start-blocked">
+    {{ ui.icon("alert") }}
+    <p>
+    {%- if development and development.blocker -%}
+      {{ development.blocker[0] }} <a href="{{ url_for('runs.detail', run_id=development.blocker[1]) }}">Open execution #{{ development.blocker[1] }}</a>
+    {%- elif development and development.readiness -%}
+      <strong>Not ready:</strong> {{ development.readiness.reason }} See <a href="{{ url_for('settings.index', _anchor='development-settings') }}">Settings → Development readiness</a>.
+    {%- else -%}
+      Development is not available.
+    {%- endif -%}
+    </p>
+  </div>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{% macro latest_development(view) -%}
+{%- set run = view.run -%}
+<div class="development-latest">
+  <h3 class="subheading">Development</h3>
+  {% if run.is_active %}
+    {{ ui.run_progress(run, None, "The agent works in the background; this page updates when the run ends. You can leave the page.") }}
+  {% else %}
+  <p>{{ ui.run_state_badge(run) }} <a href="{{ url_for('runs.detail', run_id=run.id) }}">Execution #{{ run.id }}</a>
+    <span class="muted small" title="{{ (run.finished_at or run.queued_at)|utc }}">{{ (run.finished_at or run.queued_at)|reltime }}</span>
+    {%- if view.record and view.record.ai_credits is not none %} · <span class="small">{{ view.record.ai_credits|round(2) }} AI credits</span>{% endif %}
+    {%- if run.error_code %} · <code>{{ run.error_code }}</code>{% endif %}
+    {%- if view.record and view.record.has_workspace %} · <span class="small">Workspace kept</span>{% endif %}
+  </p>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{% macro approval_card(issue, approval, development=None) -%}
 <section class="card approval-card" id="approval" aria-labelledby="approval-heading">
   <div class="card-header">
     <h2 id="approval-heading">Approval</h2>
@@ -83,11 +130,9 @@
   </dl>
 
   {% if approval.state == "approved" %}
-  <div class="approval-start">
-    <button type="button" class="btn btn-primary btn-wrap" disabled aria-disabled="true" aria-describedby="start-later">Start Approved Development</button>
-    <span id="start-later">{{ ui.badge("Coming later", "neutral", "The coding agent arrives in a later version") }}</span>
-  </div>
+  {{ start_development(issue, approval, development) }}
   {% endif %}
+  {% if development and development.latest %}{{ latest_development(development.latest) }}{% endif %}
 
   {% if approval.accepts_commands %}
     {% if decision %}

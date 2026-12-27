@@ -99,7 +99,10 @@
       if (ids.indexOf(id) === -1) ids.push(id);
     });
     var notice = document.querySelector("[data-run-notice]");
-    var badgeKinds = { queued: "neutral", running: "info", succeeded: "success", failed: "danger", interrupted: "warning" };
+    var badgeKinds = {
+      queued: "neutral", running: "info", preparing_workspace: "info", agent_running: "info", checks_running: "info",
+      succeeded: "success", failed: "danger", interrupted: "warning"
+    };
     var baseDelay = 3000;
     var delay = baseDelay;
     var failures = 0;

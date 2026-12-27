@@ -46,6 +46,31 @@ def duration_text(milliseconds: int | float | None) -> str:
     return f"{minutes} min {rest} s"
 
 
+def filesize_text(size: int | None) -> str:
+    if size is None:
+        return "—"
+    if size < 1024:
+        return f"{size} bytes"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f} KB"
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+def diff_line_class(line: str) -> str:
+    """CSS class of one line of a unified diff (the text itself is always escaped by Jinja)."""
+    if line.startswith("diff --git "):
+        return "diff-line diff-file"
+    if line.startswith("@@"):
+        return "diff-line diff-hunk"
+    if line.startswith(("+++ ", "--- ")):
+        return "diff-line diff-meta"
+    if line.startswith("+"):
+        return "diff-line diff-add"
+    if line.startswith("-"):
+        return "diff-line diff-del"
+    return "diff-line"
+
+
 def register_template_helpers(app) -> None:
     from .schemas.project_status import TOKEN_KIND_LABELS
     from .services.evidence import VALIDATION_FLAG_LABELS
@@ -54,6 +79,8 @@ def register_template_helpers(app) -> None:
     app.add_template_filter(utc_text, "utc")
     app.add_template_filter(relative_time, "reltime")
     app.add_template_filter(duration_text, "duration")
+    app.add_template_filter(filesize_text, "filesize")
+    app.add_template_filter(diff_line_class, "diff_class")
     app.add_template_filter(candidate_state, "candidate_state")
     app.jinja_env.globals.update(
         RELATION_LABELS=RELATION_LABELS,

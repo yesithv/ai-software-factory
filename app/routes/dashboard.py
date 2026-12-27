@@ -56,6 +56,8 @@ def index():
         stats=stats,
         llm_health=llm_health,
         worker=svc.worker,
+        development_worker=svc.development_worker,
+        latest_development=svc.development.latest_for_project(project.slug),
         recent_runs=recent_runs,
         runs_in_progress=svc.runs.count(project_slug=project.slug, states=set(ACTIVE_STATES)),
         positions=svc.runs.queue_positions() if any(run.is_active for run in recent_runs) else {},

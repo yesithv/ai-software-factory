@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} · Execution #{{ run.id }}{% endblock %}
+{% block content %}
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="{{ url_for('runs.index') }}">Executions</a> <span aria-hidden="true">/</span> <a href="{{ url_for('runs.detail', run_id=run.id) }}">#{{ run.id }}</a> <span aria-hidden="true">/</span> <span>{{ name }}</span></nav>
+<div class="page-header">
+  <div>
+    <h1><code>{{ name }}</code></h1>
+    <p class="page-subtitle">Artifact of development execution #{{ run.id }} (Issue #{{ run.issue_number }}). Shown as plain text; it may contain untrusted output from the coding agent or the project.</p>
+  </div>
+  <div class="page-actions"><a class="btn btn-secondary" href="{{ url_for('runs.detail', run_id=run.id) }}">Back to execution #{{ run.id }}</a></div>
+</div>
+{% if excerpt.truncated %}
+<div class="banner banner-info" role="status">{{ ui.icon("info") }}<p>The file is large; only its first part is shown.</p></div>
+{% endif %}
+<section class="card">
+  {% if excerpt.text %}<pre class="raw-output artifact-text">{{ excerpt.text }}</pre>{% else %}<p class="muted">The file is empty.</p>{% endif %}
+</section>
+{% endblock %}

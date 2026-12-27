@@ -111,11 +111,13 @@ def test_project_status_block_shows_the_field_values(board_client):
     assert "Not in project" in visible_text(board_client.get("/issues/86").get_data(as_text=True))
 
 
-def test_coming_later_is_gone_for_evidence_and_project_status_but_kept_for_unbuilt_features(board_client):
+def test_coming_later_is_gone_for_built_features_and_kept_for_pull_requests(board_client):
     analyze(board_client, 84)
     assert "Coming later" not in board_client.get("/issues/84").get_data(as_text=True)
-    assert "Coming later" in board_client.get("/").get_data(as_text=True)  # automated development
-    assert "Coming later" in board_client.get("/settings/").get_data(as_text=True)  # coding agent
+    dashboard = visible_text(board_client.get("/").get_data(as_text=True))
+    assert "Coming later" in dashboard and "Pull request" in dashboard  # opening PRs comes in Slice 9
+    settings_page = board_client.get("/settings/").get_data(as_text=True)
+    assert "Coming later" not in settings_page and "Development readiness" in settings_page
 
 
 def test_no_label_presents_a_candidate_as_confirmed(board_client):

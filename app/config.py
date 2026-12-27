@@ -14,11 +14,13 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_WORKSPACES_DIR = PROJECT_ROOT.parent / "factory-workspaces"
 
 DEFAULT_OLLAMA_MODEL = "llama3.2:latest"
 DEFAULT_APPROVER_LOGIN = "yesithv"
 HARD_MAX_BATCH_SIZE = 20
 GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
+MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$")
 
 
 class ConfigError(ValueError):
@@ -75,6 +77,12 @@ def _env_bool(env: dict[str, str], name: str, default: bool) -> bool:
     return raw.lower() in {"1", "true", "yes", "on"}
 
 
+def is_within(path: Path, folder: Path) -> bool:
+    """True when `path` is `folder` or lies inside it (resolved; case-insensitive on Windows)."""
+    path, folder = path.resolve(), folder.resolve()
+    return path == folder or folder in path.parents
+
+
 @dataclass(frozen=True)
 class Settings:
     host: str = "127.0.0.1"
@@ -107,6 +115,16 @@ class Settings:
 
     # The only GitHub account whose Issue comments can approve, request changes on or reject a proposal.
     approver_login: str = DEFAULT_APPROVER_LOGIN
+
+    # Approved development (Slice 8): managed clones, worktrees and run artifacts live outside this repository.
+    workspaces_dir: Path = DEFAULT_WORKSPACES_DIR
+    coding_agent_cmd: str = "copilot"
+    coding_model: str | None = None
+    coding_max_ai_credits: int = 60
+    coding_timeout_s: int = 1800
+    coding_max_attempts: int = 2
+    check_timeout_s: int = 900
+    check_build_web: bool = False
 
     queue_capacity: int = 50
     start_worker: bool = True
@@ -147,6 +165,16 @@ class Settings:
             raise ConfigError("EVIDENCE_MAX_CANDIDATES cannot be larger than EVIDENCE_MAX_RETRIEVED.")
         if not GITHUB_LOGIN_RE.match(self.approver_login or ""):
             raise ConfigError(f"FACTORY_APPROVER_LOGIN must be a GitHub user name; got {self.approver_login!r}.")
+        if not self.workspaces_dir.is_absolute():
+            raise ConfigError(f"FACTORY_WORKSPACES_DIR must be an absolute path; got {self.workspaces_dir}.")
+        if is_within(self.workspaces_dir, PROJECT_ROOT):
+            raise ConfigError(
+                f"FACTORY_WORKSPACES_DIR ({self.workspaces_dir}) must be outside the Factory repository "
+                f"({PROJECT_ROOT}). The coding agent must never work inside the Factory's own source folder.")
+        if not self.coding_agent_cmd or any(ch in self.coding_agent_cmd for ch in '"&|<>^%'):
+            raise ConfigError("FACTORY_CODING_AGENT_CMD must be the Copilot CLI executable name or path.")
+        if self.coding_model is not None and not MODEL_NAME_RE.match(self.coding_model):
+            raise ConfigError(f"FACTORY_CODING_MODEL must be a model name such as gpt-5; got {self.coding_model!r}.")
         return self
 
 
@@ -183,6 +211,14 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         ollama_num_ctx=_env_int(env, "OLLAMA_NUM_CTX", 8192, 2048, 131072),
         llm_max_attempts=_env_int(env, "LLM_MAX_ATTEMPTS", 2, 1, 5),
         approver_login=(_env_str(env, "FACTORY_APPROVER_LOGIN", DEFAULT_APPROVER_LOGIN) or "").lstrip("@"),
+        workspaces_dir=Path(_env_str(env, "FACTORY_WORKSPACES_DIR", str(DEFAULT_WORKSPACES_DIR))),
+        coding_agent_cmd=_env_str(env, "FACTORY_CODING_AGENT_CMD", "copilot"),
+        coding_model=_env_str(env, "FACTORY_CODING_MODEL"),
+        coding_max_ai_credits=_env_int(env, "FACTORY_CODING_MAX_AI_CREDITS", 60, 1, 1000),
+        coding_timeout_s=_env_int(env, "FACTORY_CODING_TIMEOUT_SECONDS", 1800, 60, 14400),
+        coding_max_attempts=_env_int(env, "FACTORY_CODING_MAX_ATTEMPTS", 2, 1, 5),
+        check_timeout_s=_env_int(env, "FACTORY_CHECK_TIMEOUT_SECONDS", 900, 30, 7200),
+        check_build_web=_env_bool(env, "FACTORY_CHECK_BUILD_WEB", False),
         queue_capacity=_env_int(env, "FACTORY_QUEUE_CAPACITY", 50, 1, 500),
     )
     return settings.validate()

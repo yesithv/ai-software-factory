@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import re
 
-from flask import Blueprint, abort, render_template, request
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
 from ..container import services
+from ..domain.errors import FactoryError
 from ..domain.states import ACTIVE_STATES, RunState
 
 bp = Blueprint("runs", __name__, url_prefix="/executions")
@@ -58,5 +59,49 @@ def detail(run_id: int):
     if run is None:
         abort(404)
     position = svc.runs.queue_positions().get(run.id) if run.is_active else None
+    if run.is_development:
+        return _development_detail(run)
     return render_template("run_detail.html", run=run, queue_position=position,
                            evidence=svc.evidence_store.by_runs([run.id]).get(run.id))
+
+
+def _development_detail(run):
+    development = services().development
+    record = development.record(run.id)
+    project = services().projects.get(run.project_slug)
+    profile = development.profile(project) if project else None
+    artifacts = development.artifacts(record) if record else []
+    return render_template(
+        "development_detail.html", run=run, record=record, profile=profile, artifacts=artifacts,
+        artifact_names={item.name for item in artifacts},
+        summary=development.agent_summary(record) if record and not run.is_active else None,
+        diff=development.diff_text(record) if record and not run.is_active else None,
+        max_ai_credits=development.settings.coding_max_ai_credits,
+    )
+
+
+@bp.post("/<int:run_id>/discard")
+def discard(run_id: int):
+    """Remove the run's worktree and local branch (local only). The run's artifacts are kept."""
+    try:
+        services().development.discard(run_id)
+    except FactoryError as exc:
+        flash(f"{exc.message} {exc.info.guidance}" if exc.code != "INVALID_INPUT" else exc.message, "error")
+        return redirect(url_for("runs.detail", run_id=run_id))
+    flash(f"The workspace of execution #{run_id} was discarded (worktree and local branch removed). Its logs, "
+          "transcript and diff are kept.", "success")
+    return redirect(url_for("runs.detail", run_id=run_id))
+
+
+@bp.get("/<int:run_id>/artifacts/<path:name>")
+def artifact(run_id: int, name: str):
+    """A run artifact (logs, transcript, prompt, usage, diff) shown as escaped text."""
+    svc = services()
+    run = svc.runs.get(run_id)
+    record = svc.development.record(run_id) if run is not None else None
+    if record is None:
+        abort(404)
+    excerpt = svc.development.read_artifact(record, name)
+    if excerpt is None:
+        abort(404)
+    return render_template("artifact.html", run=run, name=name, excerpt=excerpt)

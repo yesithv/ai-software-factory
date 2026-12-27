@@ -1,4 +1,4 @@
-"""Schema migration v1 -> v2 (Slice 6, Part E) against a database created by the v0.1.0 code."""
+"""Schema migrations v1 -> v2 -> v3 -> v4 against a database created by the v0.1.0 code."""
 
 from __future__ import annotations
 
@@ -14,9 +14,11 @@ from app.config import Settings
 from app.db.approvals import SqlApprovalStore
 from app.db.database import SCHEMA_VERSION, Database
 from app.db.evidence import SqlEvidenceStore
-from app.db.migrations import migrate_1_to_2, migrate_2_to_3
+from app.db.migrations import migrate_1_to_2, migrate_2_to_3, migrate_3_to_4
 from app.db.projects import SqlProjectRepository
 from app.db.proposals import SqlProposalStore
+from app.db.runs import DuplicateRunError, RunRepository
+from app.domain.states import KIND_DEVELOPMENT, RunState
 from app.schemas.approval import ApprovalDecision
 from app.schemas.evidence import EvidenceCandidate, EvidenceCheck
 from tests.conftest import FakeGitHubReader, FakeLLMProvider, make_issue
@@ -70,7 +72,7 @@ def test_fixture_is_a_v01_database():
 def test_migration_preserves_every_v01_row_and_backs_up_first(migrated):
     path, db, before, backup = migrated
     after = snapshot(path)
-    assert before["version"] == 1 and after["version"] == SCHEMA_VERSION == 3
+    assert before["version"] == 1 and after["version"] == SCHEMA_VERSION == 4
     assert after["counts"] == before["counts"] == {"projects": 2, "issue_snapshots": 3, "proposals": 3, "runs": 5}
     assert after["proposals"] == before["proposals"]  # payloads byte-for-byte identical
     assert after["runs"] == before["runs"] and after["snapshots"] == before["snapshots"]
@@ -198,7 +200,7 @@ def test_migration_2_to_3_backs_up_first_and_keeps_every_row(tmp_path):
     db = Database(f"sqlite:///{path.as_posix()}")
     backup = db.init_schema()
     after = snapshot(path)
-    assert (before["version"], after["version"]) == (2, 3) and "approval_decisions" not in before["tables"]
+    assert (before["version"], after["version"]) == (2, SCHEMA_VERSION) and "approval_decisions" not in before["tables"]
     assert "approval_decisions" in after["tables"]
     for key in ("counts", "proposals", "runs", "snapshots"):
         assert after[key] == before[key], key
@@ -227,3 +229,52 @@ def _rows(path: Path, table: str) -> list:
         return connection.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()
     finally:
         connection.close()
+
+
+# ---------------------------------------------------------------- v3 -> v4 (Slice 8, development runs)
+
+
+def _index_sql(path: Path, name: str) -> str | None:
+    connection = sqlite3.connect(path)
+    try:
+        row = connection.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (name,)).fetchone()
+        return row[0] if row else None
+    finally:
+        connection.close()
+
+
+def test_migration_3_to_4_adds_development_runs_and_rebuilds_the_active_run_indexes(tmp_path):
+    path = v02_database(tmp_path)
+    db = Database(f"sqlite:///{path.as_posix()}")
+    with db.engine.begin() as connection:
+        migrate_2_to_3(connection)
+        connection.exec_driver_sql("PRAGMA user_version = 3")
+    db.dispose()
+    before = snapshot(path)
+    assert "agent_running" not in _index_sql(path, "ux_runs_one_active_per_issue")
+
+    db = Database(f"sqlite:///{path.as_posix()}")
+    backup = db.init_schema()
+    after = snapshot(path)
+    assert (before["version"], after["version"]) == (3, 4) == (3, SCHEMA_VERSION)
+    assert "development_runs" not in before["tables"] and "development_runs" in after["tables"]
+    for key in ("counts", "proposals", "runs", "snapshots"):
+        assert after[key] == before[key], key
+    assert backup is not None and backup.name.startswith("factory.v3.") and snapshot(backup)["version"] == 3
+    assert "agent_running" in _index_sql(path, "ux_runs_one_active_per_issue")
+    assert "kind = 'development'" in _index_sql(path, "ux_runs_one_active_development")
+
+    assert db.init_schema() is None  # idempotent: nothing left to migrate, no second backup
+    with db.engine.begin() as connection:
+        migrate_3_to_4(connection)  # re-running the step changes nothing
+    assert len(list((path.parent / "backups").iterdir())) == 1
+
+    runs = RunRepository(db)
+    first = runs.create("run-for-win", 84, provider="copilot-cli", model="CLI default",
+                        prompt_version="coding-task/v1", kind=KIND_DEVELOPMENT)
+    runs.advance(first.id, RunState.PREPARING_WORKSPACE)
+    with pytest.raises(DuplicateRunError):  # one development run at a time, even for another Issue
+        runs.create("run-for-win", 86, provider="copilot-cli", model="CLI default",
+                    prompt_version="coding-task/v1", kind=KIND_DEVELOPMENT)
+    runs.create("run-for-win", 84, provider="ollama", model="m", prompt_version="v")  # other kinds still run
+    db.dispose()

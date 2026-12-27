@@ -17,7 +17,8 @@ from sqlalchemy import inspect
 from sqlalchemy.engine import Connection
 
 from ..logging_setup import get_logger
-from .models import ApprovalDecisionRow, EvidenceCandidateRow, EvidenceCheckRow, immutability_triggers
+from .models import (ApprovalDecisionRow, DevelopmentRunRow, EvidenceCandidateRow, EvidenceCheckRow, RunRow,
+                     immutability_triggers)
 
 log = get_logger("db.migrations")
 
@@ -56,7 +57,17 @@ def migrate_2_to_3(connection: Connection) -> None:
         connection.execute(trigger)
 
 
-MIGRATIONS: dict[int, Callable[[Connection], None]] = {2: migrate_1_to_2, 3: migrate_2_to_3}
+def migrate_3_to_4(connection: Connection) -> None:
+    """Slice 8: development run details, and active-run indexes that cover the development states."""
+    DevelopmentRunRow.__table__.create(connection, checkfirst=True)
+    # The per-Issue index existed with a narrower condition (queued/running only), so it is rebuilt.
+    connection.exec_driver_sql("DROP INDEX IF EXISTS ux_runs_one_active_per_issue")
+    for index in RunRow.__table__.indexes:
+        if index.name in {"ux_runs_one_active_per_issue", "ux_runs_one_active_development"}:
+            index.create(connection, checkfirst=True)
+
+
+MIGRATIONS: dict[int, Callable[[Connection], None]] = {2: migrate_1_to_2, 3: migrate_2_to_3, 4: migrate_3_to_4}
 LATEST_VERSION = max(MIGRATIONS)
 
 

@@ -34,7 +34,9 @@ def create_app(
     github_reader: GitHubReader | None = None,
     llm_provider: LLMProvider | None = None,
     project_reader: ProjectReader | None = None,
+    **development_overrides,
 ) -> Flask:
+    """`development_overrides` (process_runner, image_transport, clone_url, is_alive) are for tests."""
     if settings is None:
         load_dotenv(PROJECT_ROOT / ".env", override=False)
         settings = load_settings()
@@ -54,7 +56,7 @@ def create_app(
     )
 
     app.extensions["factory"] = build_services(settings, github_reader=github_reader, llm_provider=llm_provider,
-                                               project_reader=project_reader)
+                                               project_reader=project_reader, **development_overrides)
 
     init_security(app)
     register_template_helpers(app)

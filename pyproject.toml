@@ -9,6 +9,7 @@ testpaths = ["tests"]
 addopts = "-ra -m \"not live\""
 markers = [
     "live: tests that call the real GitHub API and/or the local Ollama server (opt-in: pytest -m live)",
+    "local_processes(*names): offline tests that may start these local programs (for example git or python)",
 ]
 filterwarnings = [
     "error::pytest.PytestUnraisableExceptionWarning",

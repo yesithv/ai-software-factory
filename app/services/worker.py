@@ -27,8 +27,10 @@ class QueueFullError(FactoryError):
 
 
 class AnalysisWorker:
-    def __init__(self, handler: RunHandler, *, capacity: int = DEFAULT_QUEUE_CAPACITY, autostart: bool = True) -> None:
+    def __init__(self, handler: RunHandler, *, capacity: int = DEFAULT_QUEUE_CAPACITY, autostart: bool = True,
+                 name: str = "analysis") -> None:
         self._handler = handler
+        self._name = name
         self._queue: queue.Queue[tuple[int, ProjectConfig] | None] = queue.Queue(maxsize=max(1, capacity))
         self._autostart = autostart
         self._thread: threading.Thread | None = None
@@ -69,9 +71,9 @@ class AnalysisWorker:
             if self.is_running:
                 return
             self._stopping.clear()
-            self._thread = threading.Thread(target=self._loop, name="analysis-worker", daemon=True)
+            self._thread = threading.Thread(target=self._loop, name=f"{self._name}-worker", daemon=True)
             self._thread.start()
-            log.info("Background analysis worker started (queue capacity %d)", self._queue.maxsize)
+            log.info("Background %s worker started (queue capacity %d)", self._name, self._queue.maxsize)
 
     def submit(self, run_id: int, project: ProjectConfig) -> None:
         if self._autostart and not self.is_running:
@@ -80,7 +82,8 @@ class AnalysisWorker:
             self._queue.put_nowait((run_id, project))
         except queue.Full as exc:
             raise QueueFullError(
-                f"The analysis queue already holds {self._queue.maxsize} runs.", detail=f"run {run_id} rejected"
+                f"The {self._name} queue already holds {self._queue.maxsize} run{'s' if self._queue.maxsize != 1 else ''}.",
+                detail=f"run {run_id} rejected"
             ) from exc
 
     def run_pending(self) -> int:
@@ -106,8 +109,8 @@ class AnalysisWorker:
             pass  # the loop also checks the stop flag between items
         thread.join(timeout)
         if thread.is_alive():
-            log.warning("The analysis worker is still finishing run %s; it will be marked as interrupted at the "
-                        "next start if it does not complete", self._current_run)
+            log.warning("The %s worker is still finishing run %s; it will be marked as interrupted at the "
+                        "next start if it does not complete", self._name, self._current_run)
 
     # ------------------------------------------------------------------ internals
 
@@ -120,7 +123,7 @@ class AnalysisWorker:
             if item is None:
                 break
             self._process(item)
-        log.info("Background analysis worker stopped")
+        log.info("Background %s worker stopped", self._name)
 
     def _process(self, item: tuple[int, ProjectConfig]) -> None:
         run_id, project = item
