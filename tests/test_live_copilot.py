@@ -1,4 +1,4 @@
-"""Opt-in live smoke test of GitHub Copilot CLI (costs AI credits, capped at 10).
+"""Opt-in live smoke test of GitHub Copilot CLI (costs AI credits, capped at 30, the CLI's minimum cap).
 
 Run it only on purpose:
 
@@ -19,7 +19,8 @@ import subprocess
 
 import pytest
 
-from app.services.development.agent import DEFAULT_PROMPT_METHOD, CopilotCliRunner, read_usage
+from app.config import MIN_AI_CREDITS
+from app.services.development.agent import DEFAULT_PROMPT_METHOD, PROMPT_VIA_FILE, CopilotCliRunner, read_usage
 from app.services.development.process import SubprocessRunner
 
 pytestmark = [
@@ -50,19 +51,33 @@ def test_copilot_cli_edits_an_untrusted_temporary_repository(tmp_path):
     head = git("rev-parse", "HEAD", cwd=repo)
     run_dir = tmp_path / "run"
 
-    agent = CopilotCliRunner(SubprocessRunner(), max_ai_credits=10)
+    agent = CopilotCliRunner(SubprocessRunner(), max_ai_credits=MIN_AI_CREDITS)
     version = agent.version(tmp_path)
-    result = agent.run(TASK, worktree=repo, attempt_dir=run_dir / "attempt-1", run_dir=run_dir, shell_tools=(),
-                       timeout_s=600)
+    result, folder = _attempt(agent, repo, run_dir, 1)
+    method = agent.prompt_method
+    if result.status != "completed" and not (repo / "hello.txt").exists() and result.usage.ai_credits in (None, 0):
+        # The prompt never reached the model: try the documented fallback once, so this single run picks the method.
+        print(f"\nThe {method} prompt method failed without any work; trying {PROMPT_VIA_FILE}.")
+        agent.prompt_method = PROMPT_VIA_FILE
+        result, folder = _attempt(agent, repo, run_dir, 2)
 
-    stdout = (run_dir / "attempt-1" / "stdout.log").read_text(encoding="utf-8", errors="replace")
-    stderr = (run_dir / "attempt-1" / "stderr.log").read_text(encoding="utf-8", errors="replace")
-    usage = read_usage(run_dir / "attempt-1" / "usage.json")
-    print(f"\nCopilot CLI {version}, prompt via {DEFAULT_PROMPT_METHOD}: exit code {result.process.exit_code}, "
+    stdout = (folder / "stdout.log").read_text(encoding="utf-8", errors="replace")
+    stderr = (folder / "stderr.log").read_text(encoding="utf-8", errors="replace")
+    usage = read_usage(folder / "usage.json")
+    print(f"\nCopilot CLI {version}, prompt via {agent.prompt_method}: exit code {result.process.exit_code}, "
           f"{result.process.duration_ms / 1000:.1f} s, AI credits {usage.ai_credits}, models {usage.models}")
     print(f"Agent output:\n{stdout[-1500:]}\nErrors:\n{stderr[-1500:]}")
 
     assert result.status == "completed", stderr[-2000:]
     assert (repo / "hello.txt").read_text(encoding="utf-8").strip() == "hi"
     assert git("rev-parse", "HEAD", cwd=repo) == head
-    assert (run_dir / "attempt-1" / "usage.json").is_file()
+    assert (folder / "usage.json").is_file()
+    assert agent.prompt_method == DEFAULT_PROMPT_METHOD, (
+        f"Only the {agent.prompt_method} prompt method works: set DEFAULT_PROMPT_METHOD accordingly.")
+
+
+def _attempt(agent: CopilotCliRunner, repo, run_dir, number: int):
+    folder = run_dir / f"attempt-{number}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "task.md").write_text(TASK, encoding="utf-8")
+    return agent.run(TASK, worktree=repo, attempt_dir=folder, run_dir=run_dir, shell_tools=(), timeout_s=600), folder

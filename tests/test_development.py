@@ -174,6 +174,8 @@ def test_the_workspaces_folder_must_be_outside_the_factory_repository(tmp_path):
         Settings(workspaces_dir=Path("relative-folder")).validate()
     assert load_settings({"FACTORY_WORKSPACES_DIR": str(tmp_path / "ws")}).workspaces_dir == tmp_path / "ws"
     assert load_settings({}).workspaces_dir == PROJECT_ROOT.parent / "factory-workspaces"
+    with pytest.raises(ConfigError, match="between 30 and 1000"):  # the Copilot CLI rejects caps below 30
+        load_settings({"FACTORY_CODING_MAX_AI_CREDITS": "10"})
 
 
 def test_worktrees_must_be_under_the_workspaces_folder(tmp_path):

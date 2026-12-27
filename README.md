@@ -270,7 +270,7 @@ All settings are environment variables, read from `.env` at start-up (real envir
 | `FACTORY_WORKSPACES_DIR` | `<factory root>\..\factory-workspaces` | Managed clones, worktrees and run artifacts; must be outside this repository (the Factory refuses to start otherwise) |
 | `FACTORY_CODING_AGENT_CMD` | `copilot` | Copilot CLI executable |
 | `FACTORY_CODING_MODEL` | empty (CLI default) | Passed as `--model` when set |
-| `FACTORY_CODING_MAX_AI_CREDITS` | `60` | Passed as `--max-ai-credits` (per agent attempt) |
+| `FACTORY_CODING_MAX_AI_CREDITS` | `60` | Passed as `--max-ai-credits` (per agent attempt); 30 to 1000, because the Copilot CLI rejects values below 30 |
 | `FACTORY_CODING_TIMEOUT_SECONDS` | `1800` | Wall-clock limit per agent attempt; the whole process tree is stopped |
 | `FACTORY_CODING_MAX_ATTEMPTS` | `2` | Agent attempts per development run (a retry gets the failed check output) |
 | `FACTORY_CHECK_TIMEOUT_SECONDS` | `900` | Limit per project check |
@@ -309,15 +309,19 @@ The offline suite never starts real programs: the Copilot CLI and Flutter are sc
 `local_processes("git")` use your real `git`, but only on local repositories in the test's temporary folder
 (they are skipped when Git is missing).
 
-**Opt-in Copilot CLI smoke test** (costs a few AI credits, capped at 10): in a temporary local git repository
-(not a managed project, never trusted), the agent creates `hello.txt` containing `hi`; the test checks the file,
-an unchanged HEAD and the usage file.
+**Opt-in Copilot CLI smoke test** (costs a few AI credits; capped at 30, the lowest `--max-ai-credits` the CLI
+accepts): in a temporary local git repository (not a managed project, never trusted), the agent creates
+`hello.txt` containing `hi`; the test checks the file, an unchanged HEAD and the usage file.
 
 ```powershell
 $env:FACTORY_LIVE_COPILOT = "1"
 .\.venv\Scripts\python.exe -m pytest -m live tests\test_live_copilot.py -rA -s
 Remove-Item Env:FACTORY_LIVE_COPILOT
 ```
+
+It also chooses how the prompt reaches the CLI: stdin first, then `-p @<run dir>\prompt.md` with `--add-dir` if
+stdin does not work. On 2026-12-26 with Copilot CLI 1.0.129 the **stdin** method passed in a never-trusted folder
+(exit code 0, 6 s, 6.62 AI credits), so stdin is the default. The CLI rejects `--max-ai-credits` below 30.
 
 The offline suite covers:
 

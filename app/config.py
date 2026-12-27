@@ -21,6 +21,8 @@ DEFAULT_APPROVER_LOGIN = "yesithv"
 HARD_MAX_BATCH_SIZE = 20
 GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
 MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$")
+# Copilot CLI 1.0.129 rejects --max-ai-credits below 30 ("Use at least 30 AI credits").
+MIN_AI_CREDITS = 30
 
 
 class ConfigError(ValueError):
@@ -214,7 +216,7 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         workspaces_dir=Path(_env_str(env, "FACTORY_WORKSPACES_DIR", str(DEFAULT_WORKSPACES_DIR))),
         coding_agent_cmd=_env_str(env, "FACTORY_CODING_AGENT_CMD", "copilot"),
         coding_model=_env_str(env, "FACTORY_CODING_MODEL"),
-        coding_max_ai_credits=_env_int(env, "FACTORY_CODING_MAX_AI_CREDITS", 60, 1, 1000),
+        coding_max_ai_credits=_env_int(env, "FACTORY_CODING_MAX_AI_CREDITS", 60, MIN_AI_CREDITS, 1000),
         coding_timeout_s=_env_int(env, "FACTORY_CODING_TIMEOUT_SECONDS", 1800, 60, 14400),
         coding_max_attempts=_env_int(env, "FACTORY_CODING_MAX_ATTEMPTS", 2, 1, 5),
         check_timeout_s=_env_int(env, "FACTORY_CHECK_TIMEOUT_SECONDS", 900, 30, 7200),

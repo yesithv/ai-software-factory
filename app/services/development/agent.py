@@ -18,7 +18,8 @@ from .process import ProcessResult, ProcessRunner
 
 PROMPT_VIA_STDIN = "stdin"
 PROMPT_VIA_FILE = "file"
-# Confirmed by the opt-in live smoke test (tests/test_live_copilot.py) with Copilot CLI 1.0.129.
+# Confirmed by the opt-in live smoke test (tests/test_live_copilot.py) on 2026-12-26 with Copilot CLI 1.0.129: the
+# piped prompt works in a never-trusted folder without --trust-folder (6.6 AI credits for the smoke task).
 DEFAULT_PROMPT_METHOD = PROMPT_VIA_STDIN
 
 BASE_ALLOWED_TOOLS = ("read", "write")
