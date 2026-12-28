@@ -19,7 +19,7 @@ Windows, PowerShell, Python 3.13, Ollama `llama3.2:latest` on CPU (live model ru
 
 ## Hard safety rules (never break)
 
-1. The Factory never writes to GitHub. The REST adapter is GET/HEAD only; GraphQL runs only allowlisted queries, never mutations. The Factory never approves, merges, closes, labels or comments.
+1. The Factory writes to GitHub only through the GitHub App writer, and only to: mint an installation token, push one new `factory/issue-<n>-<hash8>` branch (never `--force`), and open one pull request to `dev`. Everything else is read-only: the REST adapter is GET/HEAD only, and GraphQL runs only allowlisted queries, never mutations. The Factory never approves, merges, closes, labels or comments; the owner merges.
 2. You never push, tag, rewrite history, delete branches or change remotes. The owner does that.
 3. Never print, log, store or commit secrets. `.env` stays ignored. Before each commit, scan new or changed fixtures and recordings for `ghp_`, `github_pat_`, `Authorization`, `Bearer` and local user paths.
 4. Never modify `instance/factory.db` directly. Schema changes go through `app/db/migrations.py` (backup first). Real-data checks run on a temporary copy outside the repo, deleted afterwards.
