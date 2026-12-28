@@ -35,7 +35,7 @@ from ...config import Settings
 from ...db.development import SqlDevelopmentStore
 from ...db.pull_requests import SqlPullRequestStore
 from ...db.runs import DuplicateRunError, RunRecord, RunRepository
-from ...domain.errors import DevelopmentError, FactoryError, GitHubError, PolicyViolation, PullRequestError
+from ...domain.errors import DevelopmentError, FactoryError, GitHubError, PolicyViolation, PullRequestError, WriteNotAllowed
 from ...domain.states import KIND_DEVELOPMENT, KIND_PULL_REQUEST, RunState
 from ...logging_setup import forget_secret, get_logger, redact
 from ...ports.github import GitHubWriter, PullRequestReader
@@ -398,30 +398,28 @@ class PullRequestService:
         self._runs.set_progress(pr_run_id, "Removing the development worktree")
         self._retire_worktree(run, record, deadline)
 
-        self._runs.set_progress(pr_run_id, f"Fetching origin/{record.base_branch}")
         clone = self._workspace.ensure_clone(repository, timeout_s=deadline.check("cloning the repository"))
+        worktree = self._workspace.ensure_worktree_path(
+            repository, self._workspace.publish_worktree_dir(repository, run.issue_number, run.id))
+        self._workspace.discard(repository, worktree, branch)  # also prunes stale registrations for missing folders
+        self._runs.set_progress(pr_run_id, f"Fetching origin/{record.base_branch}")
         self._workspace.fetch(clone, record.base_branch, timeout_s=deadline.check("git fetch"))
         known = git.run(["-C", str(clone), "rev-parse", "--verify", "--quiet", f"{base_sha}^{{commit}}"], cwd=clone,
                         check=False, timeout_s=deadline.check("git rev-parse"))
         if not known.ok or known.stdout.strip() != base_sha:
             raise refused(f"The run's base commit {base_sha[:12]} is not in the repository any more.")
-        worktree = self._workspace.ensure_worktree_path(
-            repository, self._workspace.publish_worktree_dir(repository, run.issue_number, run.id))
-        if worktree.exists():
-            self._workspace.discard(repository, worktree, None)  # left over by an earlier failed attempt
-        if git.branch_exists(clone, branch):
-            git.run(["-C", str(clone), "branch", "-D", branch], cwd=clone)
         worktree.parent.mkdir(parents=True, exist_ok=True)
-        git.run(["-C", str(clone), "worktree", "add", "-b", branch, str(worktree), base_sha], cwd=clone,
-                timeout_s=deadline.check("git worktree add"))
         try:
+            git.run(["-C", str(clone), "worktree", "add", "-b", branch, str(worktree), base_sha], cwd=clone,
+                    timeout_s=deadline.check("git worktree add"))
             return self._commit_push_open(plan, pr_run_id, worktree, deadline)
         finally:
             try:
                 self._workspace.discard(repository, worktree, branch)
             except FactoryError as exc:
-                warnings.append(f"The temporary worktree {worktree} could not be removed ({exc.message}). Remove it "
-                                "later; the pull request is not affected.")
+                warning = f"Could not clean up the temporary worktree or local branch at {worktree}: {exc.message}"
+                warnings.append(warning)
+                log.warning("%s", warning, extra={"run_id": pr_run_id})
 
     def _commit_push_open(self, plan: PullRequestPlan, pr_run_id: int, worktree: Path,
                           deadline: Deadline) -> tuple[PullRequestInfo, bool]:
@@ -465,24 +463,23 @@ class PullRequestService:
         try:
             git.run(["-C", str(worktree), "push", "--no-verify", self._workspace.push_url(repository),
                      push_refspec(branch)], cwd=worktree, timeout_s=deadline.check("git push"),
-                    env=push_environment(token, hooks))
+                    env=push_environment(token.value, hooks))
             self._store.update(pr_run_id, pushed=True)
             self._runs.set_progress(pr_run_id, f"Opening the pull request to {record.base_branch}")
             deadline.check("opening the pull request")
             try:
                 return self._writer.create_pull_request(repository, token, head=branch, base=record.base_branch,
                                                         title=content.title, body=content.body), True
-            except GitHubError as exc:
-                if getattr(exc, "status_code", None) == 422:
+            except (GitHubError, WriteNotAllowed) as exc:
+                if isinstance(exc, GitHubError) and exc.status_code == 422:
                     owner = repository.split("/", 1)[0]
                     found = self._github.find_pull_requests(repository, owner, branch)
                     if found:
                         return found[0], False
                 raise PullRequestError(f"The branch {branch} was pushed, but the pull request could not be opened: "
-                                       f"{exc.message}", detail=exc.detail) from None
+                                       f"{exc}", detail=exc.detail if isinstance(exc, GitHubError) else None) from None
         finally:
-            forget_secret(token)
-            token = ""
+            forget_secret(token.value)
 
     def _retire_worktree(self, run: RunRecord, record: DevelopmentRecord, deadline: Deadline) -> None:
         """Step 1: the stored patch is the source of truth, so the run's own worktree is removed first (after
@@ -502,12 +499,6 @@ class PullRequestService:
                 raise refused("Windows could not delete the development worktree because a program is using it (for "
                               "example a terminal running flutter run, or a terminal whose current folder is inside "
                               "the worktree). Close it and open the pull request again.") from exc
-        else:
-            self._workspace.prune(repository)
-            clone = self._workspace.clone_dir(repository)
-            branch = record.branch
-            if branch and (clone / ".git").exists() and self._workspace.git.branch_exists(clone, branch):
-                self._workspace.git.run(["-C", str(clone), "branch", "-D", branch], cwd=clone)
         if record.worktree_path:
             for owner in self._development_store.with_workspace(run.project_slug, run.issue_number):
                 if owner.worktree_path == record.worktree_path:

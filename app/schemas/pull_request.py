@@ -37,6 +37,12 @@ class AppInstallation:
         return f"{self.bot_user_id}+{self.slug}[bot]@users.noreply.github.com"
 
 
+@dataclass(frozen=True)
+class InstallationToken:
+    repository: str
+    value: str = field(repr=False)
+
+
 class CheckRun(BaseModel):
     name: str
     status: str

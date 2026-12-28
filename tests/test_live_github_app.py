@@ -52,9 +52,9 @@ def test_github_app_is_ready_and_can_mint_one_token():
               f"warnings: {[item.text for item in readiness.warnings] or 'none'}")
         token = writer.mint_token(installation, project.repository)
         try:
-            assert token  # never printed; tokens may use the longer format, so the length is not checked
+            assert token.value  # never printed; tokens may use the longer format, so the length is not checked
         finally:
-            forget_secret(token)
+            forget_secret(token.value)
     finally:
         writer.close()
         reader.close()

@@ -179,7 +179,9 @@ identity, after you confirm them in the UI. The coding agent never commits or pu
      token travels only in `GIT_CONFIG_*` environment variables (an `AUTHORIZATION: basic` extra header for
      github.com, an empty `credential.helper` so Git Credential Manager can never use your own credentials, and
      no hooks), never in argv, a remote URL or `.git/config`;
-   - opens the pull request to `dev` (not a draft) and removes the temporary worktree.
+   - opens the pull request to `dev` (not a draft) using the repository-scoped installation token. It removes the
+     temporary worktree and local branch even if the request fails, and clears any crash leftovers before retrying.
+     If the push succeeded but no pull request opened, delete the remote branch on GitHub before retrying.
 4. The run page and the Issue page show the **pull request card**: number and link, state, head SHA, the check runs
    of the head commit and **Refresh status** (GET only). After you merge on GitHub it shows **Merged into dev**
    with the project's **Dev site URL** and the repository's Actions page. The Issue stays open; close it after the

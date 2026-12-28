@@ -11,7 +11,7 @@ from typing import Protocol
 from ..schemas.approval import IssueComment
 from ..schemas.evidence import GitHubItem, SearchResult, TimelineLinks
 from ..schemas.issue import GitHubStatus, IssueListResult, IssueSnapshot
-from ..schemas.pull_request import AppInstallation, CheckRun, PullRequestInfo
+from ..schemas.pull_request import AppInstallation, CheckRun, InstallationToken, PullRequestInfo
 
 
 class GitHubReader(Protocol):
@@ -69,7 +69,7 @@ class GitHubWriter(Protocol):
 
     def discover(self, repository: str) -> AppInstallation: ...
 
-    def mint_token(self, installation: AppInstallation, repository: str) -> str: ...
+    def mint_token(self, installation: AppInstallation, repository: str) -> InstallationToken: ...
 
-    def create_pull_request(self, repository: str, token: str, *, head: str, base: str, title: str,
+    def create_pull_request(self, repository: str, token: InstallationToken, *, head: str, base: str, title: str,
                             body: str) -> PullRequestInfo: ...

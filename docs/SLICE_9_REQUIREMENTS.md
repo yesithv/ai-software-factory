@@ -65,10 +65,11 @@ A GitHub App registered under the `yesithv` account:
   - Request: `POST /app/installations/{id}/access_tokens`.
   - Body: `{"repositories": ["<repo>"], "permissions": {"contents": "write", "pull_requests": "write"}}`.
   - Keep the token in memory only, mint a fresh one per operation and drop it afterwards.
-  - Tokens may use the newer longer format (`ghs_...`), so never validate the token length.
+  - Treat installation tokens as opaque. The HTTP guard uses the credential's origin and repository scope, not
+    its format or length. The writer makes no GET requests with the installation token.
 - **Write allowlist** (enforced by unit tests), exactly:
   - `POST /app/installations/{id}/access_tokens`;
-  - `POST /repos/{owner}/{repo}/pulls` (installation token);
+  - `POST /repos/{owner}/{repo}/pulls` (installation token scoped to the active project's repository);
   - the single guarded `git push` in §4.
 
   Any other method or path raises. No PATCH, PUT or DELETE. No merges, reviews, comments, labels or Project changes.
@@ -95,7 +96,9 @@ A GitHub App registered under the `yesithv` account:
      - If it differs from the stored value, refuse: "The worktree changed after the run. Discard it or start a new run."
      - Otherwise remove the worktree and its local branch (same code as Discard).
    - If the folder is missing or is not a valid worktree, run `git worktree prune`, delete the local branch if present, and continue. The stored patch is the source of truth.
-2. **New worktree:** run `git fetch origin dev`, then create a temporary worktree at the run's **base SHA** on branch `factory/issue-<n>-<hash8>` (the same name as the run).
+2. **New worktree:** clear any prior temporary publication worktree or stale registration and its local branch,
+   run `git fetch origin dev`, then create a temporary worktree at the run's **base SHA** on branch
+   `factory/issue-<n>-<hash8>` (the same name as the run).
 3. **Apply:** run `git apply --check` on the stored patch, then `git apply --index`. If the check fails, refuse with the reason.
 4. **Commit as the bot:**
    - Set `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL` in the subprocess environment.
@@ -112,7 +115,8 @@ A GitHub App registered under the `yesithv` account:
    - The token never appears in argv, a remote URL or `.git/config`.
    - Never `--force`. The only allowed refspec is `HEAD:refs/heads/factory/issue-<n>-<hash8>`.
 6. **Pull request:** `POST /repos/{owner}/{repo}/pulls` with `head` = branch, `base` = the project's development branch (`dev`), the title and body from §5, and `draft: false`.
-7. **Cleanup:** remove the temporary worktree and local branch. A failure here is a warning, not a failure.
+7. **Cleanup:** remove the temporary worktree and local branch in `finally`, even if opening the pull request fails
+   after the push. A cleanup failure is a warning. The Factory never deletes the remote branch.
 8. **Record:**
    - Create a run of kind `pull_request` linked to the development run, with the pull request number, URL, head SHA, bot login, timestamps and result.
    - Add a migration step after the current latest one; do not edit existing steps.

@@ -84,6 +84,7 @@ class FakeGitHubApi:
         self.selection = selection
         self.installed = installed
         self.pull_status = 201
+        self.installation_token = TOKEN
         self.failures: dict[str, int] = {}
         self.requests: list[tuple[str, str, dict, object]] = []
 
@@ -95,9 +96,13 @@ class FakeGitHubApi:
             ("GET", "/app"), ("GET", "/repos/octo/demo/installation"),
             ("POST", "/app/installations/77/access_tokens"),
         }
-        is_jwt = request.headers.get("authorization", "").startswith("Bearer eyJ")
+        authorization = request.headers.get("authorization", "")
+        is_jwt = authorization.startswith("Bearer eyJ") and authorization != f"Bearer {self.installation_token}"
         if is_jwt != jwt_endpoint:
             return httpx.Response(401, json={"message": "Wrong credential for endpoint"})
+        if (request.method, path) == ("POST", "/repos/octo/demo/pulls"):
+            if authorization != f"Bearer {self.installation_token}":
+                return httpx.Response(401, json={"message": "Expected the minted installation credential"})
         if path in self.failures:
             return httpx.Response(self.failures[path], json={"message": "Response body should not appear in readiness"})
         if (request.method, path) == ("GET", "/app"):
@@ -110,7 +115,7 @@ class FakeGitHubApi:
         if (request.method, path) == ("GET", "/users/factory-bot[bot]"):
             return httpx.Response(200, json={"id": 4242, "login": "factory-bot[bot]", "type": "Bot"})
         if (request.method, path) == ("POST", "/app/installations/77/access_tokens"):
-            return httpx.Response(201, json={"token": TOKEN, "expires_at": "2026-12-28T13:00:00Z"})
+            return httpx.Response(201, json={"token": self.installation_token, "expires_at": "2026-12-28T13:00:00Z"})
         if (request.method, path) == ("POST", "/repos/octo/demo/pulls"):
             if self.pull_status != 201:
                 return httpx.Response(self.pull_status, json={"message": "Validation Failed", "errors": [
@@ -212,9 +217,12 @@ def test_a_broken_key_never_leaks_into_the_error(tmp_path):
     assert caught.value.code == "PULL_REQUEST_NOT_READY"
 
 
-@pytest.mark.parametrize("owner_token", [None, OWNER_TEST_TOKEN], ids=["anonymous", "owner-token"])
-def test_the_app_jwt_is_sent_only_to_app_endpoints(key_file, rsa_key, owner_token):
+@pytest.mark.parametrize("owner_token,dotted_token", [(None, False), (OWNER_TEST_TOKEN, False),
+                                                     (None, True)], ids=["anonymous", "owner-token", "dotted-token"])
+def test_the_app_jwt_is_sent_only_to_app_endpoints(key_file, rsa_key, owner_token, dotted_token):
     api = FakeGitHubApi(permissions={"contents": "write", "pull_requests": "write", "metadata": "read"})
+    if dotted_token:
+        api.installation_token = ".".join(("eyJopaque", "mock", "value"))
     with closing(make_writer(key_file, api, owner_token=owner_token)) as writer:
         installation = writer.discover("octo/demo")
         token = writer.mint_token(installation, "octo/demo")
@@ -236,7 +244,7 @@ def test_the_app_jwt_is_sent_only_to_app_endpoints(key_file, rsa_key, owner_toke
         elif index == 2:
             assert authorization == (f"Bearer {owner_token}" if owner_token else None)
         else:
-            assert authorization == f"Bearer {TOKEN}"
+            assert authorization == f"Bearer {api.installation_token}"
 
 
 def test_fake_github_rejects_an_app_jwt_for_a_bot_lookup(key_file):
@@ -250,12 +258,13 @@ def test_tokens_are_minted_for_one_repository_and_never_length_checked(key_file)
     api = FakeGitHubApi()
     writer = make_writer(key_file, api)
     installation = writer.discover("octo/demo")
-    assert writer.mint_token(installation, "octo/demo") == TOKEN
+    token = writer.mint_token(installation, "octo/demo")
+    assert token.value == TOKEN and TOKEN not in repr(token)
     method, path, _, body = api.requests[-1]
     assert (method, path) == ("POST", "/app/installations/77/access_tokens")
     assert body == {"repositories": ["demo"], "permissions": {"contents": "write", "pull_requests": "write"}}
-    info = make_writer(key_file, api).create_pull_request("octo/demo", TOKEN, head="factory/issue-84-abcdef12",
-                                                          base="dev", title="T (#84)", body="Refs #84")
+    info = writer.create_pull_request("octo/demo", token, head="factory/issue-84-abcdef12",
+                                      base="dev", title="T (#84)", body="Refs #84")
     method, path, headers, body = api.requests[-1]
     assert (method, path, headers["authorization"]) == ("POST", "/repos/octo/demo/pulls", f"Bearer {TOKEN}")
     assert body == {"title": "T (#84)", "head": "factory/issue-84-abcdef12", "base": "dev", "body": "Refs #84",
@@ -263,27 +272,36 @@ def test_tokens_are_minted_for_one_repository_and_never_length_checked(key_file)
     assert (info.number, info.state) == (101, "open")
 
 
-@pytest.mark.parametrize("method,path", [
-    ("GET", "/app"), ("GET", "/repos/octo/demo/installation"), ("POST", "/app/installations/77/access_tokens"),
-    ("POST", "/repos/octo/demo/pulls"),
+@pytest.mark.parametrize("method", ["GET", "HEAD", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"])
+@pytest.mark.parametrize("app_jwt_auth", [True, False], ids=["app-jwt", "installation-token"])
+@pytest.mark.parametrize("path,allowed", [
+    ("/app", ("GET", True)),
+    ("/repos/octo/demo/installation", ("GET", True)),
+    ("/app/installations/77/access_tokens", ("POST", True)),
+    ("/repos/octo/demo/pulls", ("POST", False)),
+    ("/repos/octo/other/installation", None),
+    ("/repos/octo/other/pulls", None),
+    ("/repos/octo/demo/pulls/", None),
+    ("/repos/octo/demo/pulls?draft=false", None),
+    ("/repos/octo/demo/%70ulls", None),
+    ("/repos/octo/demo/pulls/1/merge", None),
+    ("/repos/octo/demo/pulls/1/reviews", None),
+    ("/repos/octo/demo/issues/1/comments", None),
+    ("/repos/octo/demo/issues/1/labels", None),
+    ("/repos/octo/demo/git/refs", None),
+    ("/repos/octo/demo/contents/README.md", None),
+    ("/repos/octo/demo/commits/abcdef1/check-runs", None),
+    ("/app/installations/0/access_tokens", None),
+    ("/app/installations/77/access_tokens/extra", None),
+    ("/users/factory-bot[bot]", None),
+    ("/graphql", None),
 ])
-def test_the_write_allowlist_accepts_exactly_these_requests(method, path):
-    ensure_allowed_request(method, path)
-
-
-@pytest.mark.parametrize("method,path", [
-    ("PUT", "/repos/octo/demo/pulls/1/merge"), ("PATCH", "/repos/octo/demo/pulls/1"),
-    ("DELETE", "/repos/octo/demo/git/refs/heads/factory/issue-1-abcdef12"), ("POST", "/repos/octo/demo/merges"),
-    ("POST", "/repos/octo/demo/pulls/1/reviews"), ("POST", "/repos/octo/demo/issues/1/comments"),
-    ("POST", "/repos/octo/demo/issues/1/labels"), ("PATCH", "/repos/octo/demo/issues/1"), ("POST", "/graphql"),
-    ("POST", "/repos/octo/demo/git/refs"), ("PUT", "/repos/octo/demo/contents/README.md"),
-    ("GET", "/repos/octo/demo/contents/README.md"), ("POST", "/app/installations/77/access_tokens/extra"),
-    ("POST", "/repos/octo/demo/pulls/"), ("DELETE", "/app/installations/77"), ("GET", "/user/installations"),
-    ("GET", "/users/factory-bot[bot]"), ("GET", "/users/factory-bot%5Bbot%5D"),
-])
-def test_the_write_allowlist_rejects_every_other_method_and_path(method, path):
-    with pytest.raises(WriteNotAllowed):
-        ensure_allowed_request(method, path)
+def test_the_writer_allowlist_is_credential_and_repository_scoped(method, path, app_jwt_auth, allowed):
+    if (method, app_jwt_auth) == allowed:
+        ensure_allowed_request(method, path, repository="octo/demo", app_jwt_auth=app_jwt_auth)
+    else:
+        with pytest.raises(WriteNotAllowed):
+            ensure_allowed_request(method, path, repository="octo/demo", app_jwt_auth=app_jwt_auth)
 
 
 def test_the_writer_blocks_requests_before_they_are_sent(key_file):
@@ -303,6 +321,33 @@ def test_the_writer_blocks_an_app_jwt_on_the_pull_request_endpoint(key_file):
     assert api.requests == []
 
 
+def test_the_writer_blocks_an_installation_token_for_a_different_repository(key_file):
+    api = FakeGitHubApi()
+    with closing(make_writer(key_file, api)) as writer:
+        token = writer.mint_token(writer.discover("octo/demo"), "octo/demo")
+        before = api.calls()
+        with pytest.raises(WriteNotAllowed):
+            writer.create_pull_request("octo/other", token, head="factory/issue-84-abcdef12",
+                                       base="dev", title="t", body="b")
+    assert api.calls() == before
+
+
+def test_the_request_hook_blocks_a_scoped_installation_token_on_an_app_endpoint(key_file):
+    api = FakeGitHubApi()
+    with closing(make_writer(key_file, api)) as writer:
+        token = writer.mint_token(writer.discover("octo/demo"), "octo/demo")
+        before = api.calls()
+
+        def change_endpoint(request: httpx.Request) -> None:
+            request.url = request.url.copy_with(path="/app/installations/77/access_tokens")
+
+        writer._client.event_hooks["request"].insert(0, change_endpoint)
+        with pytest.raises(WriteNotAllowed, match="not on the pull request allowlist"):
+            writer.create_pull_request("octo/demo", token, head="factory/issue-84-abcdef12",
+                                       base="dev", title="t", body="b")
+    assert api.calls() == before
+
+
 def test_redaction_removes_tokens_headers_and_key_content():
     basic = base64.b64encode(f"x-access-token:{TOKEN}".encode()).decode()
     text = (f"push failed: {TOKEN} / AUTHORIZATION: basic {basic} / Authorization: Bearer abc.def / "
@@ -318,9 +363,11 @@ def test_redaction_removes_tokens_headers_and_key_content():
 def test_a_rejected_pull_request_error_is_redacted(key_file):
     api = FakeGitHubApi()
     api.pull_status = 422
-    with pytest.raises(GitHubError) as caught:
-        make_writer(key_file, api).create_pull_request("octo/demo", TOKEN, head="factory/issue-1-abcdef12",
-                                                       base="dev", title="t", body="b")
+    with closing(make_writer(key_file, api)) as writer:
+        token = writer.mint_token(writer.discover("octo/demo"), "octo/demo")
+        with pytest.raises(GitHubError) as caught:
+            writer.create_pull_request("octo/demo", token, head="factory/issue-1-abcdef12",
+                                       base="dev", title="t", body="b")
     assert caught.value.status_code == 422 and "already exists" in caught.value.message
     assert TOKEN not in caught.value.message and TOKEN not in (caught.value.detail or "")
 
@@ -746,6 +793,38 @@ def test_open_pull_request_end_to_end(pr_app, fake_github, github_api, origin, s
     assert 'href="https://github.com/octo/demo/actions"' in html.get_data(as_text=True)
     assert "test" in text and "Success" in text and "In progress" in text
     assert only_reads(fake_github) and github_api.calls("POST").count(("POST", "/repos/octo/demo/pulls")) == 1
+
+
+@pytest.mark.local_processes("git")
+@pytest.mark.parametrize("folder_missing", [False, True], ids=["worktree-left-behind", "registration-left-behind"])
+def test_failed_pr_cleans_up_and_retry_prunes_crash_leftovers(pr_app, fake_github, github_api, origin, folder_missing):
+    client = pr_app.test_client()
+    _, run, record = succeeded_run(client, pr_app, fake_github)
+    services = svc(pr_app)
+    workspace = services.development.workspace
+    clone = workspace.clone_dir(run.repository)
+    worktree = workspace.publish_worktree_dir(run.repository, run.issue_number, run.id)
+    branch = record.branch
+    remote_ref = f"refs/heads/{branch}"
+
+    github_api.pull_status = 403
+    html = open_pr(client, run.id, record.diff_sha256)
+    assert "was pushed, but the pull request could not be opened" in html
+    assert services.runs.list(kind=KIND_PULL_REQUEST)[0].state == RunState.FAILED
+    assert remote_ref in refs(origin)
+    assert not worktree.exists() and git("branch", "--list", branch, cwd=clone) == ""
+
+    # Simulate the owner's deletion on the local bare origin and stale local state from an interrupted attempt.
+    bare_git(origin, "update-ref", "-d", remote_ref)
+    git("worktree", "add", "-b", branch, str(worktree), record.base_sha, cwd=clone)
+    if folder_missing:
+        shutil.rmtree(worktree)
+    else:
+        (worktree / "crash-leftover.txt").touch()
+    github_api.pull_status = 201
+    assert "Pull request #101 opened" in open_pr(client, run.id, record.diff_sha256)
+    assert remote_ref in refs(origin)
+    assert not worktree.exists() and git("branch", "--list", branch, cwd=clone) == ""
 
 
 @pytest.mark.local_processes("git")
