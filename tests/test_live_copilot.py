@@ -8,19 +8,24 @@ Run it only on purpose:
 It works in a temporary local git repository (never a managed project, never trusted with --trust-folder) with the
 same runner, flags, allowlisted environment and prompt method as a development run, and confirms that:
 the prompt reaches the agent through stdin, the agent can edit an untrusted folder, HEAD does not move and the
-usage file is written.
+usage file is written. Like real worktrees and run folders, the repository lives under FACTORY_WORKSPACES_DIR (not
+in the system temp folder, which the agent cannot use because of --disallow-temp-dir); it is removed afterwards.
 """
 
 from __future__ import annotations
 
 import os
 import shutil
+import stat
 import subprocess
+import uuid
+from pathlib import Path
 
 import pytest
 
-from app.config import MIN_AI_CREDITS
-from app.services.development.agent import DEFAULT_PROMPT_METHOD, PROMPT_VIA_FILE, CopilotCliRunner, read_usage
+from app.config import DEFAULT_WORKSPACES_DIR, MIN_AI_CREDITS
+from app.services.development.agent import (DEFAULT_PROMPT_METHOD, PROMPT_VIA_FILE, SWITCH_FLAGS, CopilotCliRunner,
+                                            read_usage)
 from app.services.development.process import SubprocessRunner
 
 pytestmark = [
@@ -41,7 +46,24 @@ def git(*args: str, cwd) -> str:
                           text=True).stdout.strip()
 
 
-def test_copilot_cli_edits_an_untrusted_temporary_repository(tmp_path):
+@pytest.fixture
+def smoke_dir():
+    root = Path(os.environ.get("FACTORY_WORKSPACES_DIR") or DEFAULT_WORKSPACES_DIR) / "smoke-tests"
+    folder = root / uuid.uuid4().hex[:12]
+    folder.mkdir(parents=True)
+    yield folder
+
+    def writable(function, path, _error):  # git object files are read-only on Windows
+        os.chmod(path, stat.S_IWRITE)
+        function(path)
+
+    shutil.rmtree(folder, onexc=writable)
+    if root.is_dir() and not any(root.iterdir()):
+        root.rmdir()
+
+
+def test_copilot_cli_edits_an_untrusted_temporary_repository(smoke_dir):
+    tmp_path = smoke_dir
     repo = tmp_path / "repo"
     repo.mkdir()
     git("init", "-q", cwd=repo)
@@ -64,8 +86,9 @@ def test_copilot_cli_edits_an_untrusted_temporary_repository(tmp_path):
     stdout = (folder / "stdout.log").read_text(encoding="utf-8", errors="replace")
     stderr = (folder / "stderr.log").read_text(encoding="utf-8", errors="replace")
     usage = read_usage(folder / "usage.json")
-    print(f"\nCopilot CLI {version}, prompt via {agent.prompt_method}: exit code {result.process.exit_code}, "
-          f"{result.process.duration_ms / 1000:.1f} s, AI credits {usage.ai_credits}, models {usage.models}")
+    print(f"\nCopilot CLI {version}, prompt via {agent.prompt_method}, flags {' '.join(SWITCH_FLAGS)}: exit code "
+          f"{result.process.exit_code}, {result.process.duration_ms / 1000:.1f} s, AI credits {usage.ai_credits}, "
+          f"models {usage.models}")
     print(f"Agent output:\n{stdout[-1500:]}\nErrors:\n{stderr[-1500:]}")
 
     assert result.status == "completed", stderr[-2000:]

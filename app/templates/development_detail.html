@@ -43,7 +43,7 @@
 <div class="page-header">
   <div>
     <h1>Execution #{{ run.id }} {{ ui.run_state_badge(run) }}</h1>
-    <p class="page-subtitle">Development of <span class="issue-number">#{{ run.issue_number }}</span> {{ run.issue_title or "" }} in {{ run.project_name }}, by the coding agent.</p>
+    <p class="page-subtitle">Development of <span class="issue-number">#{{ run.issue_number }}</span> {{ run.issue_title or "" }} in {{ run.project_name }}, by the coding agent{% if record and record.feedback_round %} (feedback round {{ record.feedback_round }}){% endif %}.</p>
   </div>
   <div class="page-actions">{{ issue_link("Open issue") }}</div>
 </div>
@@ -87,8 +87,14 @@
   <section class="card" aria-labelledby="workspace-heading">
     <div class="card-header">
       <h2 id="workspace-heading">Workspace</h2>
-      {% if record.workspace_state == "present" %}{{ ui.badge("Worktree kept", "info") }}{% elif record.workspace_state == "discarded" %}{{ ui.badge("Discarded", "neutral") }}{% else %}{{ ui.badge("Not created", "neutral") }}{% endif %}
+      {% if record.workspace_state == "present" %}{{ ui.badge("Worktree kept", "info") }}{% elif record.workspace_state == "continued" %}{{ ui.badge("Continued by a later run", "neutral") }}{% elif record.workspace_state == "discarded" %}{{ ui.badge("Discarded", "neutral") }}{% else %}{{ ui.badge("Not created", "neutral") }}{% endif %}
     </div>
+    {% if history and (history.previous_run_id or history.next_run_id) %}
+    <p class="small run-links">
+      {% if history.previous_run_id %}Feedback round {{ record.feedback_round }}, continuing <a href="{{ url_for('runs.detail', run_id=history.previous_run_id) }}">execution #{{ history.previous_run_id }}</a> in the same worktree.{% endif %}
+      {% if history.next_run_id %}Continued in <a href="{{ url_for('runs.detail', run_id=history.next_run_id) }}">execution #{{ history.next_run_id }}</a>, which owns the worktree now.{% endif %}
+    </p>
+    {% endif %}
     <dl class="meta-list">
       <div><dt>Base</dt><dd><code>origin/{{ record.base_branch }}</code>{% if record.base_sha %} at <code class="hash" title="{{ record.base_sha }}">{{ record.base_sha[:12] }}</code>{% else %} <span class="muted">(not fetched yet)</span>{% endif %}</dd></div>
       <div><dt>Branch</dt><dd>{% if record.branch %}<code>{{ record.branch }}</code> <span class="muted small">local only</span>{% else %}<span class="muted">Not created</span>{% endif %}</dd></div>
@@ -119,6 +125,7 @@
       <div><dt>Agent time</dt><dd>{{ record.total_agent_ms|duration if record.attempts else "—" }}</dd></div>
       <div><dt>Total duration</dt><dd>{{ run.duration_ms|duration }}</dd></div>
       <div><dt>AI credits</dt><dd>{% if record.ai_credits is not none %}<strong>{{ record.ai_credits|round(2) }}</strong>{% else %}<span class="muted">Not reported yet</span>{% endif %} <span class="muted small">limit {{ max_ai_credits }} per attempt</span></dd></div>
+      {% if history %}<div><dt>AI credits for Issue #{{ run.issue_number }}</dt><dd><strong>{{ history.issue_ai_credits|round(2) }}</strong> <span class="muted small">total of {{ history.issue_runs }} development run{{ "" if history.issue_runs == 1 else "s" }}</span></dd></div>{% endif %}
       <div><dt>Started</dt><dd>{{ run.started_at|utc if run.started_at else "Not started" }}</dd></div>
       <div><dt>Finished</dt><dd>{{ run.finished_at|utc if run.finished_at else "Not finished" }}</dd></div>
     </dl>
@@ -209,6 +216,54 @@
   </div>
   <p class="muted small">Untrusted text from the coding agent{% if summary.truncated %} (last part only){% endif %}. The check results above come from the Factory's own run.</p>
   <pre class="raw-output">{{ summary.text }}</pre>
+</section>
+{% endif %}
+
+{% if history and history.chain|length > 1 %}
+<section class="card" aria-labelledby="feedback-history-heading">
+  <div class="card-header">
+    <h2 id="feedback-history-heading">Feedback history</h2>
+    <span class="muted small">{{ history.chain|length }} runs in this worktree</span>
+  </div>
+  <ol class="feedback-history">
+    {% for item in history.chain %}
+    {% set viewing = item.run.id == run.id %}
+    <li{% if viewing %} class="is-viewing" aria-current="true"{% endif %}>
+      <div class="attempt-main">
+        {% if viewing %}<strong>Execution #{{ item.run.id }}</strong>{% else %}<a href="{{ url_for('runs.detail', run_id=item.run.id) }}">Execution #{{ item.run.id }}</a>{% endif %}
+        {{ ui.run_state_badge(item.run) }}
+        <span class="muted small">{% if item.record and item.record.feedback_round %}Feedback round {{ item.record.feedback_round }}{% else %}First implementation{% endif %}{% if item.record and item.record.ai_credits is not none %} · {{ item.record.ai_credits|round(2) }} AI credits{% endif %}{% if item.record and item.record.diff_sha256 %} · diff <code>{{ item.record.diff_sha256[:12] }}</code>{% endif %}</span>
+      </div>
+      {% if item.record and item.record.feedback %}
+      <p class="small feedback-label">Owner feedback:</p>
+      <pre class="raw-output feedback-text">{{ item.record.feedback }}</pre>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}
+
+{% if can_feedback %}
+<section class="card" id="feedback" aria-labelledby="feedback-heading">
+  <h2 id="feedback-heading">Try again with feedback</h2>
+  <p class="small">Tell the agent what to change. The Factory first checks the approval on GitHub again (read-only). Then a <strong>new</strong> Copilot CLI session works in the same worktree and branch, with the original task, the current diff (its first 300 lines) and your feedback. It then runs the same checks and safety rules and stores a new diff. Nothing is committed or pushed.</p>
+  <p class="muted small">Costs AI credits: at most {{ max_ai_credits }} per agent attempt, up to {{ max_attempts }} attempt{{ "" if max_attempts == 1 else "s" }} in this feedback round.</p>
+  {% if feedback_blocker %}
+  <div class="banner banner-warning" role="status" id="feedback-blocked">
+    {{ ui.icon("alert") }}
+    <p>{{ feedback_blocker }}</p>
+  </div>
+  {% endif %}
+  <form method="post" action="{{ url_for('runs.feedback', run_id=run.id) }}" class="form-stack" data-disable-on-submit>
+    {{ ui.csrf_field() }}
+    <div class="field">
+      <label for="feedback-text">Your feedback for the agent</label>
+      <textarea id="feedback-text" name="feedback" rows="5" required maxlength="{{ max_feedback_chars }}" aria-describedby="feedback-help"{% if feedback_blocker %} disabled{% endif %}></textarea>
+      <p class="field-help" id="feedback-help">Required, at most {{ "{:,}".format(max_feedback_chars) }} characters. For example: "The roulette icon is still smaller than the shop icon; make the visible tile the same size."</p>
+    </div>
+    <button class="btn btn-primary" type="submit" data-busy-text="Verifying the approval on GitHub…"{% if feedback_blocker %} disabled aria-disabled="true" aria-describedby="feedback-blocked"{% endif %}>Try again with feedback</button>
+  </form>
 </section>
 {% endif %}
 

@@ -103,9 +103,12 @@ passes (Copilot CLI, Git and Flutter found, workspaces folder valid). A click:
 3. **Runs the agent**: `copilot` with an argument list (never a shell string) and the prompt on stdin, in the
    worktree, with `--allow-tool read`, `write`, `shell(flutter:*)`, `shell(dart:*)`,
    `--deny-tool shell(git:*)` and `shell(gh:*)`, `--no-ask-user`, `--disable-builtin-mcps`, `--no-auto-update`,
-   `--max-ai-credits`, `--share` and `--usage-output-file`. `--allow-all`, `--yolo`, `--trust-folder`, `--resume`,
-   `--continue` and similar flags are refused by a guard. The environment is an allowlist without any token, so
-   the CLI uses your own `/login`. Up to 3 Issue images (GitHub attachments only, at most 5 MB) are attached.
+   `--disallow-temp-dir`, `--max-ai-credits`, `--share` and `--usage-output-file`. `--allow-all`, `--yolo`,
+   `--trust-folder`, `--resume`, `--continue` and similar flags are refused by a guard. The environment is an
+   allowlist without any token, so the CLI uses your own `/login`. Up to 3 Issue images (GitHub attachments only,
+   at most 5 MB) are attached. The task prompt (`coding-task/v1.1`) also says that for size, alignment or spacing
+   changes "size" means the visible rendered size, compared with the reference element named in the Issue, with
+   widget tests that assert rendered sizes and any remaining visual uncertainty listed as an assumption.
 4. **Runs the checks itself** (`flutter pub get`, `flutter analyze`, `flutter test`). If a check fails and attempts
    remain (`FACTORY_CODING_MAX_ATTEMPTS`, default 2), a new session gets the task plus the last 80 lines of each
    failed check.
@@ -125,7 +128,17 @@ flutter run -d web-server --web-port 8080 --release
 
 Then open <http://localhost:8080>. **Discard workspace** removes the worktree and its local branch (artifacts in
 `<workspaces>\runs\r<run>` stay). **Open pull request** is disabled (*Coming later*, Slice 9). At most one
-development run runs at a time across the Factory.
+development run runs at a time across the Factory. Passing checks do not prove that a UI change looks right: always
+review it visually.
+
+**Try again with feedback**: on a run that succeeded or failed and still owns its worktree, write what to change
+(required, at most 2,000 characters). The Factory re-verifies the approval on GitHub exactly like **Start Approved
+Development**, then starts a **new** Copilot CLI session (never `--resume`) in the same worktree and branch. Its
+prompt is the original task, the current uncommitted diff (first 300 lines; the prompt says when it is truncated)
+and your text, labelled as owner feedback. The same checks, retries (`FACTORY_CODING_MAX_ATTEMPTS` per feedback
+round), scope guard and secret scan run again, and the new run stores its own `diff.patch` and SHA-256. The new run
+links to the earlier one, which is marked *Continued by a later run*; the run page shows the feedback history and the
+total AI credits of all development runs of the Issue. The button is disabled while any development run is active.
 
 **Cost:** every agent attempt uses AI credits from your Copilot plan, at most `FACTORY_CODING_MAX_AI_CREDITS`
 (default 60) per attempt. The Issue #94 spike (3 files, +35 −23, one session) used 16.47 AI credits.
@@ -282,10 +295,11 @@ on the **Projects** page; the GitHub Project field names are edited in **Setting
 
 ## Upgrading from v0.1 (database migration)
 
-The first start of this version migrates `instance\factory.db` to the latest schema version (4):
+The first start of this version migrates `instance\factory.db` to the latest schema version (5):
 version 1 → 2 adds the Evidence Check tables (Slice 6), 2 → 3 adds the append-only `approval_decisions` table
-(Slice 7), and 3 → 4 adds the `development_runs` table and rebuilds the "one active run" indexes so they also
-cover the development states (Slice 8).
+(Slice 7), 3 → 4 adds the `development_runs` table and rebuilds the "one active run" indexes so they also
+cover the development states (Slice 8), and 4 → 5 adds the feedback-round columns (`parent_run_id`, `feedback`,
+`feedback_round`) to `development_runs`.
 
 - Before changing anything, the Factory copies the database with SQLite's online backup API to
   `instance\backups\factory.v<old version>.<UTC timestamp>.db`. Backups are never deleted automatically.
@@ -310,8 +324,9 @@ The offline suite never starts real programs: the Copilot CLI and Flutter are sc
 (they are skipped when Git is missing).
 
 **Opt-in Copilot CLI smoke test** (costs a few AI credits; capped at 30, the lowest `--max-ai-credits` the CLI
-accepts): in a temporary local git repository (not a managed project, never trusted), the agent creates
-`hello.txt` containing `hi`; the test checks the file, an unchanged HEAD and the usage file.
+accepts): in a temporary local git repository under `FACTORY_WORKSPACES_DIR\smoke-tests` (not a managed project,
+never trusted, removed afterwards), the agent creates `hello.txt` containing `hi`; the test checks the file, an
+unchanged HEAD and the usage file.
 
 ```powershell
 $env:FACTORY_LIVE_COPILOT = "1"
@@ -321,7 +336,9 @@ Remove-Item Env:FACTORY_LIVE_COPILOT
 
 It also chooses how the prompt reaches the CLI: stdin first, then `-p @<run dir>\prompt.md` with `--add-dir` if
 stdin does not work. On 2026-12-26 with Copilot CLI 1.0.129 the **stdin** method passed in a never-trusted folder
-(exit code 0, 6 s, 6.62 AI credits), so stdin is the default. The CLI rejects `--max-ai-credits` below 30.
+(exit code 0, 6 s, 6.62 AI credits), so stdin is the default. On 2026-12-28 it passed again with
+`--disallow-temp-dir` (exit code 0, 8 s, 6.58 AI credits), so that flag is required too. The CLI rejects
+`--max-ai-credits` below 30.
 
 The offline suite covers:
 
@@ -329,12 +346,13 @@ The offline suite covers:
 - the analysis schema, quote verification and the analysis service;
 - Evidence Check retrieval (search terms, queries, ranking, GitHub links), assessment and validation;
 - GitHub Project status and token-scope checks;
-- persistence, restarts, the v1 → v2 → v3 → v4 database migrations (against a v0.1 database fixture) and
+- persistence, restarts, the v1 → v2 → v3 → v4 → v5 database migrations (against a v0.1 database fixture) and
   immutable Evidence Check records;
 - the background worker (duplicate prevention, batches, queue limits, interruptions, Re-run evidence check);
 - approved development: Copilot CLI flags (required and forbidden), the allowlisted environment, workspace paths,
   the git command guard, approval re-verification, retries with check output, timeouts that kill the process
-  tree, the scope guard and secret scan, Issue image downloads and an end-to-end run against a local git origin;
+  tree, the scope guard and secret scan, Issue image downloads, an end-to-end run against a local git origin and
+  feedback rounds (new session in the same worktree, diff truncation, per-round attempts, refusals);
 - every Flask route, security headers and CSRF, and an English-only check of every page and state.
 
 ### Prompt regression tests
@@ -408,7 +426,7 @@ app/
                 CodingAgentRunner
   adapters/     github_rest.py (read-only REST, search pacing), github_graphql.py (allowlisted read-only
                 GraphQL), ollama.py (local LLM), tls.py (Windows certificate store)
-  prompts/      issue_analysis.py (v1.1), evidence_assessment.py (v1) and coding_task.py (coding-task/v1):
+  prompts/      issue_analysis.py (v1.1), evidence_assessment.py (v1) and coding_task.py (coding-task/v1.1):
                 versioned prompts, untrusted-content fencing, JSON schemas
   schemas/      Pydantic models: issues, projects, analysis output, Evidence Checks, Project status, approvals,
                 development runs

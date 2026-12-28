@@ -9,7 +9,9 @@ from pydantic import BaseModel, Field
 
 CheckStatus = Literal["passed", "failed", "timeout", "error"]
 AttemptStatus = Literal["completed", "failed", "timeout", "error"]
-WorkspaceState = Literal["none", "present", "discarded"]
+# "continued": a later feedback run took over this run's worktree (it owns it now).
+WorkspaceState = Literal["none", "present", "continued", "discarded"]
+MAX_FEEDBACK_CHARS = 2000
 
 CHECK_STATUS_LABELS = {
     "passed": ("Passed", "success"),
@@ -96,12 +98,19 @@ class DevelopmentRecord(BaseModel):
     lines_removed: int = 0
     diff_sha256: str | None = None
     agent_pid: int | None = None
+    parent_run_id: int | None = None
+    feedback: str | None = None
+    feedback_round: int = 0
     created_at: datetime
     updated_at: datetime
 
     @property
     def has_workspace(self) -> bool:
         return self.workspace_state == "present"
+
+    @property
+    def is_feedback_round(self) -> bool:
+        return self.parent_run_id is not None
 
     @property
     def checks_passed(self) -> bool:

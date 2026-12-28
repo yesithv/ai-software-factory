@@ -19,7 +19,8 @@ from .process import ProcessResult, ProcessRunner
 PROMPT_VIA_STDIN = "stdin"
 PROMPT_VIA_FILE = "file"
 # Confirmed by the opt-in live smoke test (tests/test_live_copilot.py) on 2026-12-26 with Copilot CLI 1.0.129: the
-# piped prompt works in a never-trusted folder without --trust-folder (6.6 AI credits for the smoke task).
+# piped prompt works in a never-trusted folder without --trust-folder (6.6 AI credits for the smoke task). On
+# 2026-12-28 it passed again with --disallow-temp-dir (the agent cannot use the system temp folder).
 DEFAULT_PROMPT_METHOD = PROMPT_VIA_STDIN
 
 BASE_ALLOWED_TOOLS = ("read", "write")
@@ -28,7 +29,7 @@ FORBIDDEN_FLAGS = frozenset({
     "--allow-all", "--yolo", "--allow-all-tools", "--allow-all-paths", "--allow-all-urls", "--allow-url",
     "--trust-folder", "--resume", "--continue", "--share-gist", "-r",
 })
-SWITCH_FLAGS = ("--no-ask-user", "--disable-builtin-mcps", "--no-auto-update")
+SWITCH_FLAGS = ("--no-ask-user", "--disable-builtin-mcps", "--no-auto-update", "--disallow-temp-dir")
 VERSION_RE = re.compile(r"(\d+\.\d+\.\d+)")
 
 

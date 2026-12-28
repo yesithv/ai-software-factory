@@ -1,15 +1,20 @@
-"""Approved development (Slice 8): start, execute, discard and restart recovery of `development` runs.
+"""Approved development (Slice 8): start, feedback rounds, execute, discard and restart recovery of `development`
+runs.
 
 1. **Start** (web request): readiness, one development run at a time, no leftover workspace for the Issue, then the
    approval check is run again from GitHub (GET only). Only the current proposal, still Approved, can start.
-2. **Execute** (development worker): worktree from origin/<dev> → task prompt → agent attempts. After each attempt
-   the Factory runs the project checks itself; failed checks start one new session with their output, while
+2. **Try again with feedback** (web request): the same checks and approval re-verification for a finished run that
+   still owns its worktree; a new run takes over the worktree and branch (the earlier run becomes `continued`).
+3. **Execute** (development worker): worktree from origin/<dev> (or the continued worktree) → task prompt (plus the
+   current diff and the owner's feedback) → agent attempts, each a new CLI session (never --resume). After each
+   attempt the Factory runs the project checks itself; failed checks start one new session with their output, while
    attempts remain. Then the diff (including new files), its SHA-256 and the guards. Nothing is committed or pushed.
-3. **Discard**: removes the worktree and its local branch; the run's artifacts stay.
+4. **Discard**: removes the worktree and its local branch; the run's artifacts stay.
 """
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,13 +24,13 @@ from ...config import Settings
 from ...db.development import SqlDevelopmentStore
 from ...db.proposals import SqlProposalStore
 from ...db.runs import DuplicateRunError, RunRecord, RunRepository
-from ...domain.errors import DevelopmentError, FactoryError, InputError
+from ...domain.errors import DevelopmentError, FactoryError, InputError, PolicyViolation
 from ...domain.states import ACTIVE_STATES, KIND_DEVELOPMENT, RunState
 from ...logging_setup import get_logger
 from ...ports.coding_agent import CodingAgentRunner
 from ...ports.github import GitHubReader
-from ...prompts.coding_task import PROMPT_VERSION, build_retry_prompt, build_task, strip_markup
-from ...schemas.development import AgentAttempt, DevelopmentRecord
+from ...prompts.coding_task import PROMPT_VERSION, build_feedback_prompt, build_retry_prompt, build_task, strip_markup
+from ...schemas.development import MAX_FEEDBACK_CHARS, AgentAttempt, DevelopmentRecord
 from ...schemas.project import ProjectConfig
 from ..approval_service import ApprovalService
 from ..worker import AnalysisWorker, QueueFullError
@@ -42,6 +47,8 @@ MAX_SUMMARY_CHARS = 20_000
 MAX_DIFF_VIEW_BYTES = 400_000
 MAX_ARTIFACT_BYTES = 2_000_000
 ATTEMPT_FILES = ("prompt.md", "stdout.log", "stderr.log", "session.md", "usage.json")
+# Runs that "Try again with feedback" can continue (interrupted runs can only be discarded).
+FEEDBACK_STATES = frozenset({RunState.SUCCEEDED, RunState.FAILED})
 
 
 def _utcnow() -> datetime:
@@ -81,6 +88,18 @@ class Artifact:
 class TextExcerpt:
     text: str
     truncated: bool = False
+
+
+@dataclass(frozen=True)
+class FeedbackHistory:
+    """The runs that worked in one worktree (the first implementation, then each feedback round), and the AI
+    credits of every development run of the Issue."""
+
+    chain: list[DevelopmentView]
+    previous_run_id: int | None
+    next_run_id: int | None
+    issue_ai_credits: float
+    issue_runs: int
 
 
 @dataclass
@@ -140,6 +159,26 @@ class DevelopmentService:
         runs = self._runs.list(project_slug=project_slug, kind=KIND_DEVELOPMENT, limit=1)
         return DevelopmentView(runs[0], self._store.get(runs[0].id)) if runs else None
 
+    def history(self, run: RunRecord) -> FeedbackHistory:
+        runs = self._runs.list(project_slug=run.project_slug, kind=KIND_DEVELOPMENT, issue_number=run.issue_number,
+                               limit=500)
+        records = self._store.for_runs([item.id for item in runs])
+        by_id = {item.id: item for item in runs}
+        children = {record.parent_run_id: run_id for run_id, record in records.items() if record.parent_run_id}
+        root = run.id
+        while records.get(root) and records[root].parent_run_id in by_id:
+            root = records[root].parent_run_id
+        chain = []
+        current: int | None = root
+        while current is not None and current in by_id and len(chain) < 500:
+            chain.append(DevelopmentView(by_id[current], records.get(current)))
+            current = children.get(current)
+        record = records.get(run.id)
+        credits = sum(item.ai_credits for item in records.values() if item.ai_credits is not None)
+        return FeedbackHistory(chain=chain, previous_run_id=record.parent_run_id if record else None,
+                               next_run_id=children.get(run.id), issue_ai_credits=round(credits, 4),
+                               issue_runs=len(runs))
+
     def panel(self, project: ProjectConfig, number: int, approved: bool) -> DevelopmentPanel:
         """Readiness is only probed for an Approved proposal (it starts local processes, cached for minutes)."""
         latest = self.latest(project.slug, number)
@@ -165,16 +204,10 @@ class DevelopmentService:
 
     # ------------------------------------------------------------------ start (web request)
 
-    def start(self, project: ProjectConfig, number: int, approval_hash: str) -> RunRecord:
-        readiness = self.readiness(project, force=True)
-        if not readiness.ok:
-            raise DevelopmentError(f"This PC is not ready for development. {readiness.reason}",
-                                   code="DEVELOPMENT_NOT_READY")
-        blocked = self.blocker(project, number)
-        if blocked is not None:
-            code = "DEVELOPMENT_BUSY" if self._runs.active_development() else "WORKSPACE_EXISTS"
-            raise DevelopmentError(blocked[0], code=code)
-        view = self._approvals.check(project, number).view  # GET only: the Issue and its comments, read again
+    def _verify_approval(self, project: ProjectConfig, number: int, approval_hash: str):
+        """Read the Issue and its comments from GitHub again (GET only) and require that the proposal with this
+        approval hash is the current one and still Approved. Returns the approval view and the proposal."""
+        view = self._approvals.check(project, number).view
         if view.approval_hash != approval_hash or view.state == "superseded":
             raise DevelopmentError("The proposal you started from was superseded by a newer analysis. Review and "
                                    "approve the current proposal first.", code="APPROVAL_NOT_VALID")
@@ -188,18 +221,25 @@ class DevelopmentService:
         proposal = self._proposals.get(project.slug, view.proposal.proposal_id)
         if proposal is None:
             raise DevelopmentError("The approved proposal could not be read.", code="APPROVAL_NOT_VALID")
+        return view, proposal
+
+    def _ensure_ready(self, project: ProjectConfig) -> None:
+        readiness = self.readiness(project, force=True)
+        if not readiness.ok:
+            raise DevelopmentError(f"This PC is not ready for development. {readiness.reason}",
+                                   code="DEVELOPMENT_NOT_READY")
+
+    def _create_run(self, project: ProjectConfig, number: int, issue_title: str, trigger: str) -> RunRecord:
         try:
-            run = self._runs.create(project.slug, number, provider="copilot-cli",
-                                    model=self._settings.coding_model or "CLI default", prompt_version=PROMPT_VERSION,
-                                    trigger="manual", issue_title=proposal.issue_title, kind=KIND_DEVELOPMENT)
+            return self._runs.create(project.slug, number, provider="copilot-cli",
+                                     model=self._settings.coding_model or "CLI default",
+                                     prompt_version=PROMPT_VERSION, trigger=trigger, issue_title=issue_title,
+                                     kind=KIND_DEVELOPMENT)
         except DuplicateRunError as exc:
             raise DevelopmentError("A development run is already in progress. Only one can run at a time.",
                                    code="DEVELOPMENT_BUSY") from exc
-        self._store.create(run.id, proposal_id=proposal.proposal_id, approval_hash=view.approval_hash,
-                           approval_comment_url=view.decision.comment_url, base_branch=project.dev_branch,
-                           run_dir=str(self._workspace.run_dir(run.id)), requested_model=self._settings.coding_model)
-        log.info("Development run %d queued for an approved proposal", run.id,
-                 extra={"run_id": run.id, "project": project.slug, "issue": number})
+
+    def _submit(self, run: RunRecord, project: ProjectConfig) -> RunRecord:
         if self._worker is None:
             self._runs.fail(run.id, code="INTERNAL_ERROR", message="The development worker is not configured.")
             raise DevelopmentError("The development worker is not configured.")
@@ -209,6 +249,66 @@ class DevelopmentService:
             self._runs.fail(run.id, code="DEVELOPMENT_BUSY", message=exc.message)
             raise DevelopmentError(exc.message, code="DEVELOPMENT_BUSY") from exc
         return run
+
+    def start(self, project: ProjectConfig, number: int, approval_hash: str) -> RunRecord:
+        self._ensure_ready(project)
+        blocked = self.blocker(project, number)
+        if blocked is not None:
+            code = "DEVELOPMENT_BUSY" if self._runs.active_development() else "WORKSPACE_EXISTS"
+            raise DevelopmentError(blocked[0], code=code)
+        view, proposal = self._verify_approval(project, number, approval_hash)
+        run = self._create_run(project, number, proposal.issue_title, "manual")
+        self._store.create(run.id, proposal_id=proposal.proposal_id, approval_hash=view.approval_hash,
+                           approval_comment_url=view.decision.comment_url, base_branch=project.dev_branch,
+                           run_dir=str(self._workspace.run_dir(run.id)), requested_model=self._settings.coding_model)
+        log.info("Development run %d queued for an approved proposal", run.id,
+                 extra={"run_id": run.id, "project": project.slug, "issue": number})
+        return self._submit(run, project)
+
+    def feedback_blocker(self, run: RunRecord, record: DevelopmentRecord) -> str | None:
+        """Why "Try again with feedback" cannot be used for this run now, or None. Callers show the form only for
+        finished runs that still own their worktree."""
+        active = self._runs.active_development()
+        if active is not None:
+            return (f"Execution #{active.id} (Issue #{active.issue_number}) is in progress. Only one development run "
+                    "can run at a time.")
+        if not record.worktree_path or not Path(record.worktree_path).is_dir():
+            return "The worktree folder no longer exists. Discard the workspace and start again from the Issue."
+        return None
+
+    def start_feedback(self, project: ProjectConfig, run_id: int, feedback: str) -> RunRecord:
+        """A new agent session in the same worktree and branch as a finished run, with the owner's feedback."""
+        feedback = (feedback or "").replace("\r\n", "\n").strip()
+        if not feedback:
+            raise InputError("Write your feedback for the agent before trying again.")
+        if len(feedback) > MAX_FEEDBACK_CHARS:
+            raise InputError(f"The feedback is {len(feedback)} characters long; the limit is {MAX_FEEDBACK_CHARS}.")
+        previous = self._runs.get(run_id)
+        record = self._store.get(run_id)
+        if previous is None or record is None or previous.project_slug != project.slug:
+            raise InputError(f"Execution #{run_id} is not a development run of {project.name}.")
+        if previous.state not in FEEDBACK_STATES:
+            raise InputError(f"Execution #{run_id} has not succeeded or failed, so it cannot be continued.")
+        if not record.has_workspace or not record.base_sha or not record.branch:
+            raise InputError(f"Execution #{run_id} has no workspace to continue (it was discarded or continued "
+                             "by a later run).")
+        blocked = self.feedback_blocker(previous, record)
+        if blocked is not None:
+            busy = self._runs.active_development() is not None
+            raise DevelopmentError(blocked, code="DEVELOPMENT_BUSY" if busy else "WORKSPACE_FAILED")
+        self._ensure_ready(project)
+        view, proposal = self._verify_approval(project, previous.issue_number, record.approval_hash)
+        run = self._create_run(project, previous.issue_number, proposal.issue_title, "feedback")
+        self._store.create(run.id, proposal_id=proposal.proposal_id, approval_hash=record.approval_hash,
+                           approval_comment_url=view.decision.comment_url, base_branch=record.base_branch,
+                           run_dir=str(self._workspace.run_dir(run.id)), requested_model=self._settings.coding_model,
+                           parent_run_id=run_id, feedback=feedback, feedback_round=record.feedback_round + 1,
+                           base_sha=record.base_sha, branch=record.branch, worktree_path=record.worktree_path,
+                           workspace_state="present")
+        self._store.update(run_id, workspace_state="continued")  # the new run owns the worktree from now on
+        log.info("Development run %d queued: feedback round %d on execution #%d", run.id, record.feedback_round + 1,
+                 run_id, extra={"run_id": run.id, "project": project.slug, "issue": previous.issue_number})
+        return self._submit(run, project)
 
     # ------------------------------------------------------------------ execute (development worker)
 
@@ -230,6 +330,8 @@ class DevelopmentService:
             log.exception("Development run %d crashed", run_id, extra={**context, "error_class": exc.__class__.__name__})
             error = DevelopmentError(f"Unexpected error ({exc.__class__.__name__}) during the development run.")
         attempts = progress.attempts
+        if progress.prepared is None and record.is_feedback_round:
+            progress.prepared = self._existing_workspace(run.repository, record)
         if progress.prepared is None:
             self._register_leftover_worktree(run, record)
         else:
@@ -247,7 +349,6 @@ class DevelopmentService:
     def _run_stages(self, run: RunRecord, record: DevelopmentRecord, project: ProjectConfig, run_dir: Path,
                     progress: _Progress) -> None:
         run_id = run.id
-        attempts = progress.attempts
         self._runs.advance(run_id, RunState.PREPARING_WORKSPACE, "Checking the Copilot CLI and the Issue")
         profile = self.profile(project)
         if profile is None:
@@ -259,29 +360,78 @@ class DevelopmentService:
         issue = self._github.get_issue(project.repository, run.issue_number)
         if proposal is None or issue.state != "open" or issue.body_hash != proposal.issue_body_hash:
             raise DevelopmentError("The Issue was edited or closed after the approval.", code="ISSUE_CHANGED")
-        prepared = self._workspace.prepare(project.repository, record.base_branch, run.issue_number, run_id,
-                                           record.approval_hash,
-                                           progress=lambda message: self._runs.set_progress(run_id, message))
-        progress.prepared = prepared
-        self._store.update(run_id, base_sha=prepared.base_sha, branch=prepared.branch,
-                           worktree_path=str(prepared.worktree), workspace_state="present")
+        if record.is_feedback_round:
+            prepared, prompt, images = self._prepare_feedback(run, record, project, issue, proposal, profile,
+                                                              run_dir, progress)
+        else:
+            prepared = self._workspace.prepare(project.repository, record.base_branch, run.issue_number, run_id,
+                                               record.approval_hash,
+                                               progress=lambda message: self._runs.set_progress(run_id, message))
+            progress.prepared = prepared
+            self._store.update(run_id, base_sha=prepared.base_sha, branch=prepared.branch,
+                               worktree_path=str(prepared.worktree), workspace_state="present")
+            images = self._download_images(run_id, issue, run_dir)
+            task = build_task(project=project, issue=issue, proposal=proposal, approval_hash=record.approval_hash,
+                              profile=profile, attached=images)
+            (run_dir / "task.md").write_text(task, encoding="utf-8")
+            prompt = task
+        self._agent_loop(run_id, prepared, profile, run_dir, prompt, images, progress.attempts)
+
+    def _download_images(self, run_id: int, issue, run_dir: Path) -> list[Path]:
         self._runs.set_progress(run_id, "Downloading the Issue images")
         _, urls = strip_markup(issue.body)
         downloaded = self._images.download(urls, run_dir / "images")
         for warning in downloaded.warnings:
             self._store.add_warning(run_id, warning)
-        task = build_task(project=project, issue=issue, proposal=proposal, approval_hash=record.approval_hash,
-                          profile=profile, attached=downloaded.images)
-        (run_dir / "task.md").write_text(task, encoding="utf-8")
+        return downloaded.images
 
-        prompt = task
+    def _prepare_feedback(self, run: RunRecord, record: DevelopmentRecord, project: ProjectConfig, issue, proposal,
+                          profile: StackProfile, run_dir: Path,
+                          progress: _Progress) -> tuple[PreparedWorkspace, str, list[Path]]:
+        """Reuse the earlier run's worktree, branch, task and images; the prompt adds the current diff and the
+        owner's feedback. Nothing is reset or committed."""
+        run_id = run.id
+        prepared = self._existing_workspace(project.repository, record)
+        if prepared is None:
+            raise DevelopmentError("The worktree of the earlier run no longer exists.", code="WORKSPACE_FAILED")
+        worktree = prepared.worktree
+        head_problems = self._head_problems(prepared)
+        if head_problems:
+            raise DevelopmentError(" ".join(head_problems), code="SCOPE_GUARD_FAILED")
+        progress.prepared = prepared
+        self._runs.set_progress(run_id, f"Reading the current diff for feedback round {record.feedback_round}")
+        parent = self._store.get(record.parent_run_id) if record.parent_run_id else None
+        parent_dir = Path(parent.run_dir) if parent else None
+        images: list[Path] = []
+        if parent_dir is not None and (parent_dir / "images").is_dir():
+            (run_dir / "images").mkdir(parents=True, exist_ok=True)
+            for image in sorted((parent_dir / "images").iterdir()):
+                if image.is_file():
+                    images.append(Path(shutil.copy2(image, run_dir / "images" / image.name)))
+        if parent_dir is not None and (parent_dir / "task.md").is_file():
+            task = (parent_dir / "task.md").read_text(encoding="utf-8")
+        else:
+            images = self._download_images(run_id, issue, run_dir)
+            task = build_task(project=project, issue=issue, proposal=proposal, approval_hash=record.approval_hash,
+                              profile=profile, attached=images)
+        (run_dir / "task.md").write_text(task, encoding="utf-8")
+        current = self._workspace.changes(worktree, record.base_sha, run_dir / "tmp")
+        prompt = build_feedback_prompt(task, diff=current.patch_text, base_sha=record.base_sha,
+                                       feedback=record.feedback or "", round_number=record.feedback_round)
+        return prepared, prompt, images
+
+    def _agent_loop(self, run_id: int, prepared: PreparedWorkspace, profile: StackProfile, run_dir: Path,
+                    first_prompt: str, images: list[Path], attempts: list[AgentAttempt]) -> None:
+        """Agent attempts in new sessions; after each one the Factory runs the checks itself. Failed checks start
+        one more session with their output while attempts remain (the limit counts per run, so per feedback round)."""
+        prompt = first_prompt
         limit = self._settings.coding_max_attempts
         for number in range(1, limit + 1):
             self._runs.advance(run_id, RunState.AGENT_RUNNING, f"Agent attempt {number} of {limit}")
             started = _utcnow()
             result = self._agent.run(prompt, worktree=prepared.worktree, attempt_dir=run_dir / f"attempt-{number}",
                                      run_dir=run_dir, shell_tools=profile.shell_tools,
-                                     timeout_s=self._settings.coding_timeout_s, attachments=downloaded.images,
+                                     timeout_s=self._settings.coding_timeout_s, attachments=images,
                                      on_start=lambda pid: self._store.update(run_id, agent_pid=pid))
             self._store.update(run_id, agent_pid=None)
             attempt = AgentAttempt(number=number, status=result.status, exit_code=result.process.exit_code,
@@ -314,13 +464,27 @@ class DevelopmentService:
             if number == limit:
                 raise DevelopmentError(f"{', '.join(check.name for check in failed)} failed after {number} agent "
                                        f"attempt{'s' if number != 1 else ''}.", code="CHECKS_FAILED")
-            prompt = build_retry_prompt(task, attempt=number, failures=[
+            prompt = build_retry_prompt(first_prompt, attempt=number, failures=[
                 (check.name, read_tail(run_dir / check.log, RETRY_TAIL_LINES)) for check in failed])
 
     def _head_problems(self, prepared: PreparedWorkspace) -> list[str]:
         head, current_branch = self._workspace.head(prepared.worktree)
         return scope_violations(head=head, base_sha=prepared.base_sha, current_branch=current_branch,
                                 expected_branch=prepared.branch, files=[], worktree=prepared.worktree)
+
+    def _existing_workspace(self, repository: str, record: DevelopmentRecord) -> PreparedWorkspace | None:
+        """The worktree a feedback round continues, when it still exists under the workspaces folder."""
+        if not record.worktree_path or not record.base_sha or not record.branch:
+            return None
+        try:
+            worktree = self._workspace.ensure_worktree_path(repository, Path(record.worktree_path))
+        except PolicyViolation:
+            log.warning("Development run %d: the stored worktree path is not a Factory worktree", record.run_id)
+            return None
+        if not (worktree / ".git").exists():
+            return None
+        return PreparedWorkspace(clone=self._workspace.clone_dir(repository), worktree=worktree,
+                                 branch=record.branch, base_sha=record.base_sha)
 
     def _register_leftover_worktree(self, run: RunRecord, record: DevelopmentRecord) -> None:
         """A worktree created before preparation failed must still be discardable (no diff: the base is unknown)."""
@@ -352,6 +516,9 @@ class DevelopmentService:
         violations += secret_findings(changes.patch_text)
         warnings = result_warnings(changes.files, lines_added=changes.lines_added, lines_removed=changes.lines_removed)
         current = self._store.get(run_id)
+        parent = self._store.get(current.parent_run_id) if current and current.parent_run_id else None
+        if parent is not None and parent.diff_sha256 == changes.sha256:
+            warnings.append(f"This feedback round did not change the diff of execution #{parent.run_id}.")
         self._store.update(run_id, changed_files=changes.files, lines_added=changes.lines_added,
                            lines_removed=changes.lines_removed, diff_sha256=changes.sha256, guard_failures=violations,
                            warnings=[*(current.warnings if current else []), *warnings])

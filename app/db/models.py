@@ -207,6 +207,10 @@ class DevelopmentRunRow(Base):
     lines_removed: Mapped[int] = mapped_column(Integer, default=0)
     diff_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     agent_pid: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Feedback rounds (schema v5): a run that continues an earlier run's worktree with the owner's feedback.
+    parent_run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id"), nullable=True)
+    feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
+    feedback_round: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 

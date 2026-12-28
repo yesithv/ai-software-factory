@@ -67,7 +67,23 @@ def migrate_3_to_4(connection: Connection) -> None:
             index.create(connection, checkfirst=True)
 
 
-MIGRATIONS: dict[int, Callable[[Connection], None]] = {2: migrate_1_to_2, 3: migrate_2_to_3, 4: migrate_3_to_4}
+_FEEDBACK_COLUMNS = (
+    ("parent_run_id", "INTEGER REFERENCES runs (id)"),
+    ("feedback", "TEXT"),
+    ("feedback_round", "INTEGER NOT NULL DEFAULT 0"),
+)
+
+
+def migrate_4_to_5(connection: Connection) -> None:
+    """Slice 8 follow-up: feedback rounds link a development run to the earlier run whose worktree it continues."""
+    existing = _columns(connection, "development_runs")
+    for name, definition in _FEEDBACK_COLUMNS:
+        if name not in existing:
+            connection.exec_driver_sql(f"ALTER TABLE development_runs ADD COLUMN {name} {definition}")
+
+
+MIGRATIONS: dict[int, Callable[[Connection], None]] = {2: migrate_1_to_2, 3: migrate_2_to_3, 4: migrate_3_to_4,
+                                                       5: migrate_4_to_5}
 LATEST_VERSION = max(MIGRATIONS)
 
 

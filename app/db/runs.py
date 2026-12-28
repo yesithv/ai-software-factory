@@ -20,7 +20,7 @@ from .projects import project_id_for
 log = get_logger("runs")
 
 MAX_STORED_RAW_OUTPUT = 50_000
-TRIGGER_LABELS = {"manual": "Manual", "batch": "Batch"}
+TRIGGER_LABELS = {"manual": "Manual", "batch": "Batch", "feedback": "Owner feedback"}
 
 
 class DuplicateRunError(FactoryError):
@@ -261,8 +261,11 @@ class RunRepository:
             return [_record(run, project) for run, project in rows]
 
     def list(self, *, project_slug: str | None = None, states: set[RunState] | None = None,
-             batch_id: str | None = None, kind: str | None = None, limit: int = 50, offset: int = 0) -> list[RunRecord]:
+             batch_id: str | None = None, kind: str | None = None, issue_number: int | None = None,
+             limit: int = 50, offset: int = 0) -> list[RunRecord]:
         query = self._filtered(self._query(), project_slug, states, batch_id, kind)
+        if issue_number is not None:
+            query = query.where(RunRow.issue_number == issue_number)
         with self._db.session() as session:
             rows = session.execute(query.order_by(RunRow.id.desc()).limit(limit).offset(offset)).all()
             return [_record(run, project) for run, project in rows]

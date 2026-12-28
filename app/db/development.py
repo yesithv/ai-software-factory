@@ -27,13 +27,17 @@ class SqlDevelopmentStore:
         self._db = db
 
     def create(self, run_id: int, *, proposal_id: str, approval_hash: str, approval_comment_url: str | None,
-               base_branch: str, run_dir: str, requested_model: str | None) -> DevelopmentRecord:
+               base_branch: str, run_dir: str, requested_model: str | None, **extra: Any) -> DevelopmentRecord:
+        """`extra` sets more columns at creation, for example the parent run, feedback and workspace of a
+        feedback round."""
         with self._db.session() as session:
             row = DevelopmentRunRow(run_id=run_id, proposal_id=proposal_id, approval_hash=approval_hash,
                                     approval_comment_url=approval_comment_url, base_branch=base_branch,
                                     run_dir=run_dir, requested_model=requested_model, workspace_state="none",
                                     models_used=[], attempts=[], checks=[], warnings=[], guard_failures=[],
-                                    changed_files=[])
+                                    changed_files=[], feedback_round=0)
+            for name, value in extra.items():
+                setattr(row, name, value)
             session.add(row)
             session.flush()
             return _record(row)

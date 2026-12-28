@@ -40,8 +40,16 @@ Windows, PowerShell, Python 3.13, Ollama `llama3.2:latest` on CPU (live model ru
 - **Not a reason to stop:** quality changes in llama3.2 output (wording, confidence, classification). Record them as `known_failures` and, if they matter, in `docs/TECH_DEBT.md`.
 - **Live Ollama regression** only when a prompt changes. Otherwise run the offline suite only.
 - **Commits:** at least one per slice, Conventional Commits, offline suite green in every commit.
+- **Commit messages never contain a BOM:** use `git commit -m`, or a message file written without BOM (`[System.IO.File]::WriteAllText(path, text, (New-Object System.Text.UTF8Encoding $false))`).
 - **Tech debt:** anything postponed, simplified or knowingly weak gets a row in `docs/TECH_DEBT.md` in the same commit.
 - **Done means demoable:** each slice ends with something the owner can see working in the UI.
+
+## Project facts
+
+- Offline tests never start real programs: an autouse fixture blocks them unless a test opts in with
+  `@pytest.mark.local_processes("git")`; the `app` fixture injects the scripted `FakeProcessRunner`.
+- Copilot CLI 1.0.129 rejects `--max-ai-credits` below 30 (`FACTORY_CODING_MAX_AI_CREDITS` accepts 30–1000). The prompt
+  goes through stdin; the opt-in live smoke test (`FACTORY_LIVE_COPILOT=1`) confirmed it, also with `--disallow-temp-dir`.
 
 ## End-of-slice summary (max 15 lines)
 

@@ -1,4 +1,4 @@
-"""Schema migrations v1 -> v2 -> v3 -> v4 against a database created by the v0.1.0 code."""
+"""Schema migrations v1 -> v2 -> v3 -> v4 -> v5 against a database created by the v0.1.0 code."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from app.config import Settings
 from app.db.approvals import SqlApprovalStore
 from app.db.database import SCHEMA_VERSION, Database
 from app.db.evidence import SqlEvidenceStore
-from app.db.migrations import migrate_1_to_2, migrate_2_to_3, migrate_3_to_4
+from app.db.migrations import migrate_1_to_2, migrate_2_to_3, migrate_3_to_4, migrate_4_to_5
 from app.db.projects import SqlProjectRepository
 from app.db.proposals import SqlProposalStore
 from app.db.runs import DuplicateRunError, RunRepository
@@ -72,7 +72,7 @@ def test_fixture_is_a_v01_database():
 def test_migration_preserves_every_v01_row_and_backs_up_first(migrated):
     path, db, before, backup = migrated
     after = snapshot(path)
-    assert before["version"] == 1 and after["version"] == SCHEMA_VERSION == 4
+    assert before["version"] == 1 and after["version"] == SCHEMA_VERSION == 5
     assert after["counts"] == before["counts"] == {"projects": 2, "issue_snapshots": 3, "proposals": 3, "runs": 5}
     assert after["proposals"] == before["proposals"]  # payloads byte-for-byte identical
     assert after["runs"] == before["runs"] and after["snapshots"] == before["snapshots"]
@@ -256,7 +256,7 @@ def test_migration_3_to_4_adds_development_runs_and_rebuilds_the_active_run_inde
     db = Database(f"sqlite:///{path.as_posix()}")
     backup = db.init_schema()
     after = snapshot(path)
-    assert (before["version"], after["version"]) == (3, 4) == (3, SCHEMA_VERSION)
+    assert (before["version"], after["version"]) == (3, SCHEMA_VERSION)
     assert "development_runs" not in before["tables"] and "development_runs" in after["tables"]
     for key in ("counts", "proposals", "runs", "snapshots"):
         assert after[key] == before[key], key
@@ -278,3 +278,72 @@ def test_migration_3_to_4_adds_development_runs_and_rebuilds_the_active_run_inde
                     prompt_version="coding-task/v1", kind=KIND_DEVELOPMENT)
     runs.create("run-for-win", 84, provider="ollama", model="m", prompt_version="v")  # other kinds still run
     db.dispose()
+
+
+# ---------------------------------------------------------------- v4 -> v5 (Slice 8 follow-up, feedback rounds)
+
+FEEDBACK_COLUMNS = ("parent_run_id", "feedback", "feedback_round")
+# development_runs exactly as Slice 8 (schema version 4) created it, before the feedback columns existed.
+V4_DEVELOPMENT_RUNS = """CREATE TABLE development_runs (
+    run_id INTEGER NOT NULL PRIMARY KEY REFERENCES runs (id), proposal_id VARCHAR(32) NOT NULL REFERENCES proposals (id),
+    approval_hash VARCHAR(64) NOT NULL, approval_comment_url VARCHAR(300), base_branch VARCHAR(100) NOT NULL,
+    base_sha VARCHAR(64), branch VARCHAR(200), worktree_path TEXT, run_dir TEXT NOT NULL,
+    workspace_state VARCHAR(20) NOT NULL, cli_version VARCHAR(60), requested_model VARCHAR(100),
+    models_used JSON NOT NULL, ai_credits FLOAT, attempts JSON NOT NULL, checks JSON NOT NULL, warnings JSON NOT NULL,
+    guard_failures JSON NOT NULL, changed_files JSON NOT NULL, lines_added INTEGER NOT NULL,
+    lines_removed INTEGER NOT NULL, diff_sha256 VARCHAR(64), agent_pid INTEGER, created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL)"""
+
+
+def _development_columns(path: Path) -> list[str]:
+    connection = sqlite3.connect(path)
+    try:
+        return [row[1] for row in connection.execute("PRAGMA table_info(development_runs)")]
+    finally:
+        connection.close()
+
+
+def v04_database(folder: Path) -> Path:
+    """A schema version 4 database as Slice 8 created it, with one development run."""
+    path = v02_database(folder)
+    db = Database(f"sqlite:///{path.as_posix()}")
+    with db.engine.begin() as connection:
+        migrate_2_to_3(connection)
+        connection.exec_driver_sql(V4_DEVELOPMENT_RUNS)
+        migrate_3_to_4(connection)  # keeps the existing table and rebuilds the active-run indexes
+        connection.exec_driver_sql("PRAGMA user_version = 4")
+        connection.exec_driver_sql(
+            "INSERT INTO development_runs (run_id, proposal_id, approval_hash, base_branch, run_dir, workspace_state, "
+            "models_used, attempts, checks, warnings, guard_failures, changed_files, lines_added, lines_removed, "
+            "created_at, updated_at) SELECT 1, id, 'abcdef123456', 'dev', 'C:/w/runs/r1', 'present', '[]', '[]', "
+            "'[]', '[]', '[]', '[]', 3, 1, '2026-12-26 10:00:00', '2026-12-26 10:00:00' FROM proposals LIMIT 1")
+    db.dispose()
+    return path
+
+
+def test_migration_4_to_5_adds_the_feedback_columns_and_keeps_development_runs(tmp_path):
+    path = v04_database(tmp_path)
+    assert not set(FEEDBACK_COLUMNS) & set(_development_columns(path))
+    before = _rows(path, "runs"), _development_rows(path)
+    db = Database(f"sqlite:///{path.as_posix()}")
+    backup = db.init_schema()
+    assert snapshot(path)["version"] == SCHEMA_VERSION == 5
+    assert set(FEEDBACK_COLUMNS) <= set(_development_columns(path))
+    assert backup is not None and backup.name.startswith("factory.v4.")
+    after_rows = _development_rows(path)
+    assert _rows(path, "runs") == before[0] and [row[:-3] for row in after_rows] == before[1]
+    assert [row[-3:] for row in after_rows] == [(None, None, 0)]  # existing runs are first implementations
+
+    assert db.init_schema() is None  # idempotent
+    with db.engine.begin() as connection:
+        migrate_4_to_5(connection)
+    assert _development_columns(path).count("feedback") == 1
+    db.dispose()
+
+
+def _development_rows(path: Path) -> list:
+    connection = sqlite3.connect(path)
+    try:
+        return connection.execute("SELECT * FROM development_runs ORDER BY run_id").fetchall()
+    finally:
+        connection.close()

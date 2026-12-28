@@ -7,6 +7,8 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from ..container import services
 from ..domain.errors import FactoryError
 from ..domain.states import ACTIVE_STATES, RunState
+from ..schemas.development import MAX_FEEDBACK_CHARS
+from ..services.development.service import FEEDBACK_STATES
 
 bp = Blueprint("runs", __name__, url_prefix="/executions")
 
@@ -66,18 +68,46 @@ def detail(run_id: int):
 
 
 def _development_detail(run):
-    development = services().development
+    svc = services()
+    development = svc.development
     record = development.record(run.id)
-    project = services().projects.get(run.project_slug)
+    project = svc.projects.get(run.project_slug)
     profile = development.profile(project) if project else None
     artifacts = development.artifacts(record) if record else []
+    can_feedback = bool(record and record.has_workspace and run.state in FEEDBACK_STATES)
     return render_template(
         "development_detail.html", run=run, record=record, profile=profile, artifacts=artifacts,
         artifact_names={item.name for item in artifacts},
         summary=development.agent_summary(record) if record and not run.is_active else None,
         diff=development.diff_text(record) if record and not run.is_active else None,
         max_ai_credits=development.settings.coding_max_ai_credits,
+        max_attempts=development.settings.coding_max_attempts,
+        history=development.history(run) if record else None,
+        can_feedback=can_feedback,
+        feedback_blocker=development.feedback_blocker(run, record) if can_feedback else None,
+        max_feedback_chars=MAX_FEEDBACK_CHARS,
     )
+
+
+@bp.post("/<int:run_id>/feedback")
+def feedback(run_id: int):
+    """Re-verify the approval on GitHub (read-only), then start a new agent session in the same worktree with the
+    owner's feedback."""
+    svc = services()
+    run = svc.runs.get(run_id)
+    if run is None or not run.is_development:
+        abort(404)
+    project = svc.projects.get(run.project_slug)
+    if project is None:
+        abort(404)
+    try:
+        new_run = svc.development.start_feedback(project, run_id, request.form.get("feedback", ""))
+    except FactoryError as exc:
+        flash(exc.message if exc.code == "INVALID_INPUT" else f"{exc.message} {exc.info.guidance}", "error")
+        return redirect(url_for("runs.detail", run_id=run_id, _anchor="feedback"))
+    flash(f"Approval verified on GitHub. Feedback round started as execution #{new_run.id}, in the same worktree "
+          "and branch. Nothing is pushed or published.", "success")
+    return redirect(url_for("runs.detail", run_id=new_run.id))
 
 
 @bp.post("/<int:run_id>/discard")
