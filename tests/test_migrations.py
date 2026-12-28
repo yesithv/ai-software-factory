@@ -454,7 +454,8 @@ def test_migration_6_to_7_adds_promotions_and_the_production_site_url(tmp_path):
     assert projects.get("run-for-win").stable_site_url == "https://yesithv.github.io/lego-custom-character/"
     assert projects.get("run-for-win").dev_site_url == "https://yesithv.github.io/lego-custom-character/dev/"
     assert projects.get("synthetic").stable_site_url is None
-    assert SqlPullRequestStore(db).merged_issue_numbers("run-for-win", "dev") == [94]
+    assert [(issue, record.number) for issue, record in SqlPullRequestStore(db).merged_into("run-for-win", "dev")] == [
+        (94, 95)]
 
     assert db.init_schema() is None  # idempotent
     with db.engine.begin() as connection:

@@ -21,7 +21,8 @@ from app.domain.errors import GitHubError, WriteNotAllowed
 from app.domain.states import KIND_DEVELOPMENT, KIND_PROMOTION, KIND_PULL_REQUEST, RunState
 from app.schemas.promotion import CompareCommit, PromotionIssue
 from app.services.promotion.content import (HOW_TO_MERGE, MAX_LISTED_COMMITS, TRUNCATED_COMMITS, PromotionInputs,
-                                            build_promotion_content, closing_keyword_issues, referenced_issues)
+                                            build_promotion_content, closing_keyword_issues, closing_references,
+                                            referenced_issues)
 from app.services.pull_request.content import FINAL_LINE, MAX_BODY_CHARS, find_closing_keywords
 from tests.conftest import set_csrf
 from tests.test_pull_request import CLIENT_ID, TOKEN, key_file, make_writer, rsa_key  # noqa: F401
@@ -172,7 +173,8 @@ def services(app):
     return app.extensions["factory"]
 
 
-def merged_factory_pull_request(app, issue_number: int = 94, number: int = 95, base: str = "dev") -> None:
+def merged_factory_pull_request(app, issue_number: int = 94, number: int = 95, base: str = "dev",
+                                head_sha: str | None = None) -> None:
     """A Factory pull request recorded as merged into the development branch (as Refresh status records it)."""
     svc = services(app)
     run = svc.runs.create("demo", issue_number, provider="github-app", model="factory-bot[bot]",
@@ -182,7 +184,7 @@ def merged_factory_pull_request(app, issue_number: int = 94, number: int = 95, b
     svc.pull_request_store.create(run.id, development_run_id=run.id, approval_hash="d30b734c" * 8,
                                   branch=f"factory/issue-{issue_number}-d30b734c", base_branch=base,
                                   base_sha="a" * 40, diff_sha256="b" * 64, title=f"Title (#{issue_number})",
-                                  number=number, state="merged", result="opened")
+                                  number=number, state="merged", result="opened", head_sha=head_sha)
 
 
 def text(response) -> str:
@@ -203,6 +205,9 @@ def open_promotion(client, head_sha: str, issues: list[int]):
     ("closes #3", [3]),
     ("Resolved #7 and fix #8", [7, 8]),
     ("CLOSED #4\nfixes #4", [4]),
+    ("Fixes octo/demo#12", [12]),
+    ("closes: https://github.com/octo/demo/issues/9", [9]),
+    ("Fixes other/repo#3", []),
     ("Align the icons (#94)", []),
     ("Refs #94", []),
     ("#94", []),
@@ -210,7 +215,12 @@ def open_promotion(client, head_sha: str, issues: list[int]):
     ("prefixes #5", []),
 ])
 def test_closing_keywords_in_commit_messages(message, expected):
-    assert closing_keyword_issues([CompareCommit(sha="a" * 40, message=message)]) == expected
+    assert closing_keyword_issues([CompareCommit(sha="a" * 40, message=message)], "octo/demo") == expected
+
+
+def test_closing_keywords_for_other_repositories_are_reported_separately():
+    commits = [CompareCommit(sha="a" * 40, message="Fixes Other/Repo#3, closes OCTO/demo#4 and fixes #5")]
+    assert closing_references(commits, "octo/demo") == ([5, 4], ["Other/Repo#3"])
 
 
 def test_references_are_parenthesized_or_refs_only():
@@ -510,6 +520,28 @@ def test_preconditions_refuse_and_write_nothing(promo, github):
         client.get("/projects/demo"))
     assert github.writes() == [] and svc.promotions.latest(project) is None
     assert [run for run in svc.runs.list(kind=KIND_PROMOTION)] == []
+
+
+def test_factory_issues_are_ticked_only_when_their_change_is_in_the_promotion(promo, github):
+    merged_factory_pull_request(promo)  # #94 (pull request #95): its commits reference (#94)
+    merged_factory_pull_request(promo, issue_number=80, number=81)  # promoted earlier but left open
+    merged_factory_pull_request(promo, issue_number=70, number=97)  # only its merge commit names it
+    merged_factory_pull_request(promo, issue_number=60, number=98, head_sha="5" * 40)  # its head commit is listed
+    merged_factory_pull_request(promo, issue_number=50, number=99, base="release")  # not merged into dev
+    for number, title in ((80, "Earlier change already on main"), (70, "Merged only"), (60, "Head listed"),
+                          (50, "Other base")):
+        github.issues[number] = issue(number, title)
+    github.commits = list(COMMITS) + [commit("9" * 40, "Merge pull request #97 from octo/factory/issue-70-abcdef12"),
+                                      commit("a" * 40, "Sync the docs\n\nFixes other/repo#3")]
+    svc = services(promo)
+    plan = svc.promotions.preview(svc.projects.get("demo"))
+    assert [(issue.number, issue.source) for issue in plan.candidates] == [
+        (60, "factory"), (70, "factory"), (80, "factory-elsewhere"), (94, "factory"), (90, "reference")]
+    assert plan.ticked == [60, 70, 94] and sorted(plan.content.closes) == [60, 70, 94]
+    assert "Commit messages also close Issues in other repositories when merged into main: other/repo#3." in plan.warnings
+    preview = text(promo.test_client().get("/projects/demo/promotion"))
+    assert "but its commits are not in this promotion (already on main, or reverted)" in preview
+    assert "other/repo#3" in preview and github.writes() == []
 
 
 def test_an_open_promotion_on_github_is_recorded_not_duplicated(promo, github):

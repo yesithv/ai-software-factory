@@ -62,7 +62,7 @@
       <li>
         <input type="checkbox" id="issue-{{ issue.number }}" name="issue" value="{{ issue.number }}"{% if plan.is_ticked(issue.number) %} checked{% endif %}>
         <label for="issue-{{ issue.number }}"><span class="issue-number">#{{ issue.number }}</span> {{ issue.title }}</label>
-        <span class="muted small cell-sub">{% if issue.source == "factory" %}A Factory pull request for it was merged into {{ project.dev_branch }}{% else %}Referenced in a commit message{% endif %} · {{ ui.external_link(issue.url, "Open on GitHub") }}</span>
+        <span class="muted small cell-sub">{% if issue.source == "factory" %}A Factory pull request for it was merged into {{ project.dev_branch }}{% elif issue.source == "factory-elsewhere" %}A Factory pull request for it was merged into {{ project.dev_branch }}, but its commits are not in this promotion (already on {{ project.stable_branch }}, or reverted){% else %}Referenced in a commit message{% endif %} · {{ ui.external_link(issue.url, "Open on GitHub") }}</span>
       </li>
       {% endfor %}
     </ul>

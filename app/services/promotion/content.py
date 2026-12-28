@@ -19,6 +19,10 @@ MAX_LISTED_COMMITS = 100
 MAX_LINE_CHARS = 200
 # A closing keyword in a commit message: GitHub closes that Issue when the commit reaches the default branch.
 COMMIT_CLOSING_RE = re.compile(r"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b", re.IGNORECASE)
+# The same keywords with a repository-qualified reference or an Issue URL, which GitHub also honours.
+COMMIT_CLOSING_QUALIFIED_RE = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d+)"
+    r"|https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/(\d+))\b", re.IGNORECASE)
 # An Issue reference that does not close anything: `(#N)` (the Factory's commit subjects, squash titles) or `Refs #N`.
 COMMIT_REFERENCE_RE = re.compile(r"\(#(\d+)\)|\bRefs\s+#(\d+)\b", re.IGNORECASE)
 HOW_TO_MERGE = ("Use **Create a merge commit**. Squash or rebase would copy dev's commits onto main with new SHAs and "
@@ -30,9 +34,26 @@ def _unique(numbers: Iterable[int]) -> list[int]:
     return list(dict.fromkeys(number for number in numbers if number > 0))
 
 
-def closing_keyword_issues(commits: Iterable[CompareCommit]) -> list[int]:
-    """Issues that closing keywords in the commit messages will close, in commit order."""
-    return _unique(int(match.group(3)) for commit in commits for match in COMMIT_CLOSING_RE.finditer(commit.message))
+def closing_references(commits: Iterable[CompareCommit], repository: str = "") -> tuple[list[int], list[str]]:
+    """What closing keywords in the commit messages close when the commits reach the default branch: Issue numbers of
+    `repository` (`Fixes #N`, `Fixes owner/repo#N`, `Fixes https://github.com/owner/repo/issues/N`) and references
+    to other repositories (`other/repo#N`), each in commit order."""
+    same: list[int] = []
+    other: list[str] = []
+    for commit in commits:
+        same += [int(match.group(3)) for match in COMMIT_CLOSING_RE.finditer(commit.message)]
+        for match in COMMIT_CLOSING_QUALIFIED_RE.finditer(commit.message):
+            target, number = match.group(1) or match.group(3), int(match.group(2) or match.group(4))
+            if target.lower() == repository.lower():
+                same.append(number)
+            else:
+                other.append(f"{target}#{number}")
+    return _unique(same), list(dict.fromkeys(other))
+
+
+def closing_keyword_issues(commits: Iterable[CompareCommit], repository: str = "") -> list[int]:
+    """Issues of `repository` that closing keywords in the commit messages will close, in commit order."""
+    return closing_references(commits, repository)[0]
 
 
 def referenced_issues(commits: Iterable[CompareCommit]) -> list[int]:

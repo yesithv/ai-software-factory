@@ -89,13 +89,14 @@ class SqlPullRequestStore:
         with self._db.session() as session:
             return [_record(row) for row in session.scalars(query).all()]
 
-    def merged_issue_numbers(self, project_slug: str, base_branch: str) -> list[int]:
-        """Issues whose Factory pull request was last read as merged into `base_branch`, newest first (Slice 10)."""
-        query = (select(RunRow.issue_number)
+    def merged_into(self, project_slug: str, base_branch: str) -> list[tuple[int, PullRequestRecord]]:
+        """(Issue number, record) of Factory pull requests last read as merged into `base_branch`, newest first
+        (Slice 10)."""
+        query = (select(RunRow.issue_number, PullRequestRow)
                  .join(PullRequestRow, PullRequestRow.run_id == RunRow.id)
                  .join(ProjectRow, ProjectRow.id == RunRow.project_id)
                  .where(ProjectRow.slug == project_slug, PullRequestRow.state == "merged",
                         PullRequestRow.base_branch == base_branch)
                  .order_by(PullRequestRow.run_id.desc()))
         with self._db.session() as session:
-            return list(dict.fromkeys(session.scalars(query).all()))
+            return [(issue_number, _record(row)) for issue_number, row in session.execute(query).all()]

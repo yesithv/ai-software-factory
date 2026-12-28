@@ -15,6 +15,7 @@ The single write: mint an installation token with Pull requests (write) only, th
 
 from __future__ import annotations
 
+import re
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -31,10 +32,10 @@ from ...domain.states import ACTIVE_STATES, KIND_DEVELOPMENT, KIND_PROMOTION, KI
 from ...logging_setup import forget_secret, get_logger, redact
 from ...ports.github import GitHubWriter, PromotionReader
 from ...schemas.project import ProjectConfig
-from ...schemas.promotion import CompareResult, PromotionIssue, PromotionRecord
+from ...schemas.promotion import CompareCommit, CompareResult, PromotionIssue, PromotionRecord
 from ...schemas.pull_request import AppInstallation, PullRequestInfo
 from ..pull_request.readiness import PullRequestReadinessProbe
-from .content import (PromotionContent, PromotionInputs, build_promotion_content, closing_keyword_issues,
+from .content import (PromotionContent, PromotionInputs, build_promotion_content, closing_references,
                       referenced_issues)
 
 log = get_logger("promotion")
@@ -212,10 +213,14 @@ class PromotionService:
 
     def _collect_issues(self, plan: PromotionPlan) -> None:
         project, commits = plan.project, plan.compare.commits if plan.compare else []
-        keywords = closing_keyword_issues(commits)
-        factory = self._pull_requests.merged_issue_numbers(project.slug, project.dev_branch)
-        numbers = [number for number in dict.fromkeys([*factory, *referenced_issues(commits)])
-                   if number not in keywords]
+        keywords, elsewhere = closing_references(commits, project.repository)
+        if elsewhere:
+            plan.warnings.append(f"Commit messages also close Issues in other repositories when merged into "
+                                 f"{project.stable_branch}: {', '.join(elsewhere[:10])}"
+                                 f"{' and more' if len(elsewhere) > 10 else ''}.")
+        references = referenced_issues(commits)
+        promoted = self._factory_issues_in(project, commits, references)
+        numbers = [number for number in dict.fromkeys([*promoted, *references]) if number not in keywords]
         if len(numbers) > MAX_CANDIDATES:
             plan.warnings.append(f"Only the first {MAX_CANDIDATES} of {len(numbers)} Issues were checked as "
                                  "candidates.")
@@ -223,7 +228,7 @@ class PromotionService:
             item = self._read_item(project, number)
             if item is not None and item.kind == "issue" and item.state == "open":
                 plan.candidates.append(PromotionIssue(number=number, title=item.title, url=item.url,
-                                                      source="factory" if number in factory else "reference"))
+                                                      source=promoted.get(number, "reference")))
         if len(keywords) > MAX_KEYWORD_LOOKUPS:
             plan.warnings.append(f"Titles were read for the first {MAX_KEYWORD_LOOKUPS} of {len(keywords)} Issues "
                                  "that commit messages close.")
@@ -233,6 +238,24 @@ class PromotionService:
                 number=number, title=item.title if item else "", source="keyword",
                 url=item.url if item else f"https://github.com/{project.repository}/issues/{number}",
                 state=item.state if item else "unknown"))
+
+    def _factory_issues_in(self, project: ProjectConfig, commits: list[CompareCommit],
+                           references: list[int]) -> dict[int, str]:
+        """Issues with a Factory pull request recorded as merged into the development branch: `factory` (ticked by
+        default) when the change is among this promotion's commits (the Issue is referenced, the pull request's head
+        commit is listed, or its merge or squash commit names the pull request), otherwise `factory-elsewhere`
+        (already on the stable branch, reverted, or beyond the commits GitHub lists), which is never ticked."""
+        shas = {commit.sha for commit in commits}
+        messages = "\n".join(commit.message for commit in commits)
+        found: dict[int, str] = {}
+        for issue_number, record in self._pull_requests.merged_into(project.slug, project.dev_branch):
+            if found.get(issue_number) == "factory":
+                continue
+            named = record.number is not None and re.search(
+                rf"(?:\bMerge pull request #|\(#){record.number}\b", messages) is not None
+            in_promotion = issue_number in references or bool(record.head_sha and record.head_sha in shas) or named
+            found[issue_number] = "factory" if in_promotion else "factory-elsewhere"
+        return found
 
     def _read_item(self, project: ProjectConfig, number: int):
         try:

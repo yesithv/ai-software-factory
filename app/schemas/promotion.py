@@ -46,8 +46,10 @@ class CompareResult(BaseModel):
 @dataclass(frozen=True)
 class PromotionIssue:
     """An Issue the promotion lists. `source` is `factory` (a Factory pull request merged into the development
-    branch, ticked by default), `reference` (`(#N)` or `Refs #N` in a commit) or `keyword` (a closing keyword in a
-    commit message: GitHub closes it when the promotion is merged, whatever the owner ticks)."""
+    branch whose change is among the promotion's commits, ticked by default), `factory-elsewhere` (such a pull
+    request whose commits are not in the promotion, never ticked by default), `reference` (`(#N)` or `Refs #N` in a
+    commit) or `keyword` (a closing keyword in a commit message: GitHub closes it when the promotion is merged,
+    whatever the owner ticks)."""
 
     number: int
     title: str

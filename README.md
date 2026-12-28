@@ -226,11 +226,13 @@ by the code owner, and GitHub never lets you approve your own pull request.
    - the single write: *Open a pull request from `dev` to `main`*;
    - the `dev` head SHA (12 characters), ahead and behind;
    - the commits (short SHA, first line, author; at most 100, then "and N more");
-   - **Issues to close**: open Issues whose Factory pull request was recorded as merged into `dev` (ticked) and
-     Issues referenced as `(#N)` or `Refs #N` in the commits (not ticked); each is checked with a GET (an open
-     Issue, not a pull request; at most 20);
-   - **Issues that will close anyway**: commit messages with closing keywords (`Fixes #N`, `closes: #N`, …). GitHub
-     closes them on the merge into `main` whatever you tick;
+   - **Issues to close**: open Issues whose Factory pull request was recorded as merged into `dev` (ticked when its
+     change is among the commits of this promotion; otherwise listed unticked, for example when it is already on
+     `main` or was reverted) and Issues referenced as `(#N)` or `Refs #N` in the commits (not ticked); each is
+     checked with a GET (an open Issue, not a pull request; at most 20);
+   - **Issues that will close anyway**: commit messages with closing keywords (`Fixes #N`, `closes: #N`,
+     `Fixes owner/repo#N` or an Issue URL). GitHub closes them on the merge into `main` whatever you tick; closing
+     keywords for other repositories are shown as a warning;
    - the title `Promote dev to main (YYYY-MM-DD)` and the description: `Closes #N` only for ticked Issues, `Refs #N`
      for the others, the commits, how to merge and "Opened by AI Software Factory. Requires human review; the
      Factory never merges." (at most 60,000 characters; the commit list is shortened first).
