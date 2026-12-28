@@ -9,6 +9,7 @@ import time
 from collections import deque
 from datetime import datetime, timezone
 from typing import Any, Callable
+from urllib.parse import quote
 
 import httpx
 
@@ -40,6 +41,7 @@ MAX_TIMELINE_PAGES = 3
 MAX_COMMENT_PAGES = 10
 COMMIT_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 BRANCH_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
+APP_SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 
 
 def _enforce_read_only(request: httpx.Request) -> None:
@@ -475,6 +477,27 @@ class GitHubRestReader:
 
     # ------------------------------------------------------------------ pull requests (read-only, Slice 9)
 
+    def get_bot_user_id(self, app_slug: str) -> int:
+        if not APP_SLUG_RE.fullmatch(app_slug):
+            raise GitHubError("Invalid GitHub App slug.", code="INVALID_INPUT")
+        login = f"{app_slug}[bot]"
+        path = f"/users/{login}"
+        try:
+            response = self._get(f"/users/{quote(login, safe='')}")
+        except GitHubError as exc:
+            context = f"GET {path}"
+            if exc.status_code is not None:
+                context += f", HTTP {exc.status_code}"
+            message = "GitHub could not find the App's bot user." if exc.status_code == 404 else exc.message
+            raise GitHubError(f"{message} ({context})", code=exc.code) from None
+        try:
+            user_id = self._json(response, dict).get("id")
+        except GitHubError as exc:
+            raise GitHubError(f"{exc.message} (GET {path}, HTTP {response.status_code})", code=exc.code) from None
+        if type(user_id) is not int or user_id <= 0:
+            raise GitHubError(f"GitHub did not return a valid bot user ID (GET {path}, HTTP {response.status_code}).")
+        return user_id
+
     def find_pull_requests(self, repository: str, head_owner: str, branch: str) -> list[PullRequestInfo]:
         """Pull requests in any state whose head is `<head_owner>:<branch>`."""
         repository = self._validate_repository(repository)
@@ -570,7 +593,9 @@ class GitHubRestReader:
         self._record_rate_limit(response)
         if response.status_code == 200:
             return response
-        raise self._error_for(response, repository=repository, issue=issue)
+        error = self._error_for(response, repository=repository, issue=issue)
+        error.status_code = response.status_code
+        raise error
 
     def _record_rate_limit(self, response: httpx.Response) -> None:
         headers = response.headers
@@ -589,7 +614,8 @@ class GitHubRestReader:
     def _error_for(self, response: httpx.Response, *, repository: str | None, issue: int | None) -> GitHubError:
         status = response.status_code
         try:
-            api_message = str((response.json() or {}).get("message", ""))[:300]
+            data = response.json()
+            api_message = str(data.get("message", ""))[:300] if isinstance(data, dict) else ""
         except ValueError:
             api_message = ""
         detail = f"HTTP {status}" + (f": {api_message}" if api_message else "")

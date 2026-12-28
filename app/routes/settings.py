@@ -36,7 +36,7 @@ def _render(board_values: dict[str, str] | None = None, board_errors: dict[str, 
 
 @bp.post("/check-pull-requests")
 def check_pull_requests():
-    """Read the GitHub App and its installation (GET requests with the App JWT; nothing is written, no token)."""
+    """Check the GitHub App, installation and bot identity with GET requests; no installation token is minted."""
     project = active_project()
     if project is None:
         flash("Add a project before checking pull request readiness.", "error")

@@ -27,6 +27,8 @@ class GitHubReader(Protocol):
 
     def check_status(self, repository: str | None = None) -> GitHubStatus: ...
 
+    def get_bot_user_id(self, app_slug: str) -> int: ...
+
 
 class EvidenceReader(GitHubReader, Protocol):
     """Read-only evidence sources for the Evidence Check (search, timeline, commit-to-PR mapping)."""

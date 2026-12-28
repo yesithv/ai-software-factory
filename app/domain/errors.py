@@ -195,6 +195,7 @@ class FactoryError(Exception):
 
 class GitHubError(FactoryError):
     default_code = "GITHUB_UNAVAILABLE"
+    status_code: int | None = None
 
 
 class LLMError(FactoryError):

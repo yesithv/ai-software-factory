@@ -153,6 +153,7 @@ def build_services(
     execution.recover_interrupted()
     writer = github_writer or GitHubAppWriter(
         client_id=settings.github_app_client_id, private_key_path=settings.github_app_private_key_path,
+        get_bot_user_id=github.get_bot_user_id,
         api_url=settings.github_api_url, timeout_s=settings.github_timeout_s,
         verify=build_ssl_context(settings.ca_bundle))
     pull_request_store = SqlPullRequestStore(db)

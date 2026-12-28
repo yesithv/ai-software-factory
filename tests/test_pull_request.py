@@ -1,6 +1,6 @@
 """Slice 9: pull requests to the development branch with the GitHub App.
 
-Offline: the App's HTTP API is an httpx.MockTransport, GitHub reads come from FakeGitHubReader and git is real but
+Offline: App endpoints and bot lookup use httpx.MockTransport, other reads come from FakeGitHubReader and git
 only pushes to a local bare repository in the test's temporary folder. Nothing ever reaches GitHub. Secrets are
 built at run time (a test RSA key, token-shaped strings from parts), so the repository holds no secret-like literal.
 """
@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import shutil
 import threading
+from contextlib import closing
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -23,6 +26,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from app import create_app
 from app.adapters.github_app import GitHubAppWriter, app_jwt, ensure_allowed_request
+from app.adapters.github_rest import GitHubRestReader
 from app.config import PROJECT_ROOT
 from app.domain.errors import GitHubError, PolicyViolation, WriteNotAllowed
 from app.domain.states import KIND_PULL_REQUEST, RunState
@@ -45,6 +49,7 @@ from tests.test_development import (HybridRunner, agent_writes, analyze, develop
 from tests.test_ui_language import assert_english, visible_text
 
 CLIENT_ID = "Iv23liTESTCLIENT01"
+OWNER_TEST_TOKEN = "owner-test-token"
 # Token-shaped values built from parts (never a literal in the repository). Installation tokens may be long.
 TOKEN = "gh" + "s_" + "T" * 90
 PEM_HEADER = "-----" + "BEGIN PRIVATE KEY" + "-----"
@@ -70,7 +75,7 @@ def key_file(tmp_path, rsa_key) -> Path:
 
 
 class FakeGitHubApi:
-    """The GitHub App endpoints the writer may call. Records every request (method, path, headers, JSON body)."""
+    """App endpoints and bot lookup, with GitHub's separation of App JWTs from other credentials."""
 
     def __init__(self, *, bare: Path | None = None, permissions: dict | None = None, selection: str = "selected",
                  installed: bool = True) -> None:
@@ -79,12 +84,22 @@ class FakeGitHubApi:
         self.selection = selection
         self.installed = installed
         self.pull_status = 201
+        self.failures: dict[str, int] = {}
         self.requests: list[tuple[str, str, dict, object]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = unquote(request.url.path)
         body = json.loads(request.content) if request.content else None
         self.requests.append((request.method, path, dict(request.headers), body))
+        jwt_endpoint = (request.method, path) in {
+            ("GET", "/app"), ("GET", "/repos/octo/demo/installation"),
+            ("POST", "/app/installations/77/access_tokens"),
+        }
+        is_jwt = request.headers.get("authorization", "").startswith("Bearer eyJ")
+        if is_jwt != jwt_endpoint:
+            return httpx.Response(401, json={"message": "Wrong credential for endpoint"})
+        if path in self.failures:
+            return httpx.Response(self.failures[path], json={"message": "Response body should not appear in readiness"})
         if (request.method, path) == ("GET", "/app"):
             return httpx.Response(200, json={"id": 9, "slug": "factory-bot"})
         if (request.method, path) == ("GET", "/repos/octo/demo/installation"):
@@ -120,8 +135,14 @@ class RecordingRunner(HybridRunner):
         return super().run(args, **kwargs)
 
 
-def make_writer(key: Path | None, api, **kwargs) -> GitHubAppWriter:
-    return GitHubAppWriter(client_id=CLIENT_ID, private_key_path=key, transport=httpx.MockTransport(api), **kwargs)
+def read_bot_user(api, slug: str, *, token: str | None = None) -> int:
+    with closing(GitHubRestReader(token=token, transport=httpx.MockTransport(api))) as reader:
+        return reader.get_bot_user_id(slug)
+
+
+def make_writer(key: Path | None, api, *, owner_token: str | None = None, **kwargs) -> GitHubAppWriter:
+    return GitHubAppWriter(client_id=CLIENT_ID, private_key_path=key, transport=httpx.MockTransport(api),
+                           get_bot_user_id=partial(read_bot_user, api, token=owner_token), **kwargs)
 
 
 @pytest.fixture
@@ -191,20 +212,38 @@ def test_a_broken_key_never_leaks_into_the_error(tmp_path):
     assert caught.value.code == "PULL_REQUEST_NOT_READY"
 
 
-def test_discovery_reads_the_slug_installation_and_bot_user_with_the_app_jwt(key_file, rsa_key):
+@pytest.mark.parametrize("owner_token", [None, OWNER_TEST_TOKEN], ids=["anonymous", "owner-token"])
+def test_the_app_jwt_is_sent_only_to_app_endpoints(key_file, rsa_key, owner_token):
     api = FakeGitHubApi(permissions={"contents": "write", "pull_requests": "write", "metadata": "read"})
-    installation = make_writer(key_file, api).discover("octo/demo")
+    with closing(make_writer(key_file, api, owner_token=owner_token)) as writer:
+        installation = writer.discover("octo/demo")
+        token = writer.mint_token(installation, "octo/demo")
+        writer.create_pull_request("octo/demo", token, head="factory/issue-84-abcdef12", base="dev", title="t", body="b")
     assert (installation.slug, installation.installation_id, installation.bot_user_id) == ("factory-bot", 77, 4242)
     assert installation.bot_login == "factory-bot[bot]"
     assert installation.bot_email == "4242+factory-bot[bot]@users.noreply.github.com"  # the bot user ID, not the App ID
     assert installation.repository_selection == "selected"
     assert api.calls() == [("GET", "/app"), ("GET", "/repos/octo/demo/installation"),
-                           ("GET", "/users/factory-bot[bot]")]
-    for _, _, headers, _ in api.requests:
+                           ("GET", "/users/factory-bot[bot]"), ("POST", "/app/installations/77/access_tokens"),
+                           ("POST", "/repos/octo/demo/pulls")]
+    for index, (_, _, headers, _) in enumerate(api.requests):
         assert headers["accept"] == "application/vnd.github+json" and headers["x-github-api-version"] == "2022-11-28"
-        claims = jwt.decode(headers["authorization"].removeprefix("Bearer "), rsa_key.public_key(),
-                            algorithms=["RS256"])
-        assert claims["iss"] == CLIENT_ID
+        authorization = headers.get("authorization")
+        if index in (0, 1, 3):
+            assert authorization is not None
+            claims = jwt.decode(authorization.removeprefix("Bearer "), rsa_key.public_key(), algorithms=["RS256"])
+            assert claims["iss"] == CLIENT_ID
+        elif index == 2:
+            assert authorization == (f"Bearer {owner_token}" if owner_token else None)
+        else:
+            assert authorization == f"Bearer {TOKEN}"
+
+
+def test_fake_github_rejects_an_app_jwt_for_a_bot_lookup(key_file):
+    with httpx.Client(transport=httpx.MockTransport(FakeGitHubApi()), base_url="https://api.github.com") as client:
+        response = client.get("/users/factory-bot%5Bbot%5D",
+                              headers={"Authorization": f"Bearer {app_jwt(CLIENT_ID, key_file)}"})
+    assert response.status_code == 401
 
 
 def test_tokens_are_minted_for_one_repository_and_never_length_checked(key_file):
@@ -225,8 +264,7 @@ def test_tokens_are_minted_for_one_repository_and_never_length_checked(key_file)
 
 
 @pytest.mark.parametrize("method,path", [
-    ("GET", "/app"), ("GET", "/repos/octo/demo/installation"), ("GET", "/users/factory-bot[bot]"),
-    ("GET", "/users/factory-bot%5Bbot%5D"), ("POST", "/app/installations/77/access_tokens"),
+    ("GET", "/app"), ("GET", "/repos/octo/demo/installation"), ("POST", "/app/installations/77/access_tokens"),
     ("POST", "/repos/octo/demo/pulls"),
 ])
 def test_the_write_allowlist_accepts_exactly_these_requests(method, path):
@@ -241,6 +279,7 @@ def test_the_write_allowlist_accepts_exactly_these_requests(method, path):
     ("POST", "/repos/octo/demo/git/refs"), ("PUT", "/repos/octo/demo/contents/README.md"),
     ("GET", "/repos/octo/demo/contents/README.md"), ("POST", "/app/installations/77/access_tokens/extra"),
     ("POST", "/repos/octo/demo/pulls/"), ("DELETE", "/app/installations/77"), ("GET", "/user/installations"),
+    ("GET", "/users/factory-bot[bot]"), ("GET", "/users/factory-bot%5Bbot%5D"),
 ])
 def test_the_write_allowlist_rejects_every_other_method_and_path(method, path):
     with pytest.raises(WriteNotAllowed):
@@ -253,6 +292,14 @@ def test_the_writer_blocks_requests_before_they_are_sent(key_file):
     for method, path in (("PUT", "/repos/octo/demo/pulls/1/merge"), ("POST", "/repos/octo/demo/issues/1/comments")):
         with pytest.raises(WriteNotAllowed):
             writer._client.request(method, path)
+    assert api.requests == []
+
+
+def test_the_writer_blocks_an_app_jwt_on_the_pull_request_endpoint(key_file):
+    api = FakeGitHubApi()
+    with closing(make_writer(key_file, api)) as writer, pytest.raises(WriteNotAllowed):
+        writer.create_pull_request("octo/demo", app_jwt(CLIENT_ID, key_file), head="factory/issue-84-abcdef12",
+                                   base="dev", title="t", body="b")
     assert api.requests == []
 
 
@@ -513,6 +560,38 @@ def test_settings_readiness_shows_the_bot_and_warnings_but_never_the_key(setting
         html = client.post("/settings/check-pull-requests", data={"csrf_token": set_csrf(client)},
                            follow_redirects=True).get_data(as_text=True)
         assert "Not ready to open pull requests. GitHub could not find the App installation" in html
+    finally:
+        application.extensions["factory"].close()
+
+
+@pytest.mark.parametrize("path,status,error_code", [
+    ("/app", 401, "GITHUB_APP_AUTH_FAILED"),
+    ("/repos/octo/demo/installation", 403, "GITHUB_FORBIDDEN"),
+    ("/users/factory-bot[bot]", 401, "GITHUB_AUTH_REQUIRED"),
+])
+def test_settings_readiness_reports_the_failed_endpoint_and_status(settings, fake_github, fake_llm, fake_processes,
+                                                                  key_file, path, status, error_code, caplog,
+                                                                  monkeypatch):
+    api = FakeGitHubApi()
+    api.failures[path] = status
+    configured = settings.with_overrides(github_app_client_id=CLIENT_ID, github_app_private_key_path=key_file)
+    monkeypatch.setattr(fake_github, "get_bot_user_id", partial(read_bot_user, api, token=OWNER_TEST_TOKEN))
+    monkeypatch.setattr("app.container.GitHubAppWriter", partial(GitHubAppWriter, transport=httpx.MockTransport(api)))
+    application = create_app(configured, github_reader=fake_github, llm_provider=fake_llm, process_runner=fake_processes)
+    try:
+        monkeypatch.setattr(logging.getLogger("factory"), "propagate", True)
+        client = application.test_client()
+        html = client.post("/settings/check-pull-requests", data={"csrf_token": set_csrf(client)},
+                           follow_redirects=True).get_data(as_text=True)
+        endpoint = f"GET {path}, HTTP {status}"
+        assert "Not ready to open pull requests" in visible_text(html)
+        assert endpoint in visible_text(html)
+        assert any(endpoint in record.getMessage() and getattr(record, "error_code", None) == error_code
+                   for record in caplog.records)
+        for output in (html, caplog.text):
+            assert OWNER_TEST_TOKEN not in output and "Bearer" not in output
+            assert "Response body should not appear in readiness" not in output
+        assert not api.calls("POST")
     finally:
         application.extensions["factory"].close()
 

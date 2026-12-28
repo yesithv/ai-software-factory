@@ -51,10 +51,16 @@ A GitHub App registered under the `yesithv` account:
   - RS256 with claims `iat = now - 60`, `exp = now + 540` and `iss = client ID`.
   - Read the key only to sign.
   - Never log, store or echo it.
-- **Discovery** (all GET, authenticated with the JWT):
+  - Send the JWT only to `GET /app`, `GET /repos/{owner}/{repo}/installation`, and
+    `POST /app/installations/{id}/access_tokens`.
+- **Discovery** (all GET):
   - `GET /app` returns the slug.
   - `GET /repos/{owner}/{repo}/installation` returns the installation ID, `permissions` and `repository_selection`.
-  - Bot identity: `GET /users/{slug}[bot]` returns the bot user ID. Name: `{slug}[bot]`. Email: `{bot_user_id}+{slug}[bot]@users.noreply.github.com`. Note that this is the bot **user** ID, not the App ID.
+  - Bot identity: the read-only REST adapter calls `GET /users/{slug}[bot]` with the configured owner token
+    or anonymously, never with the App JWT. Name: `{slug}[bot]`. Email: `{bot_user_id}+{slug}[bot]@users.noreply.github.com`.
+    Use the bot **user** ID from this response, not the App ID, in readiness and pull request publication.
+  - Other reads (remote branches, existing pull requests, approvals and check runs) stay on the read adapter.
+  - Report failed HTTP calls in readiness and logs with the endpoint path and status, never headers or tokens.
 - **Installation token:**
   - Request: `POST /app/installations/{id}/access_tokens`.
   - Body: `{"repositories": ["<repo>"], "permissions": {"contents": "write", "pull_requests": "write"}}`.
@@ -62,7 +68,7 @@ A GitHub App registered under the `yesithv` account:
   - Tokens may use the newer longer format (`ghs_...`), so never validate the token length.
 - **Write allowlist** (enforced by unit tests), exactly:
   - `POST /app/installations/{id}/access_tokens`;
-  - `POST /repos/{owner}/{repo}/pulls`;
+  - `POST /repos/{owner}/{repo}/pulls` (installation token);
   - the single guarded `git push` in §4.
 
   Any other method or path raises. No PATCH, PUT or DELETE. No merges, reviews, comments, labels or Project changes.

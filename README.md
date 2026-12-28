@@ -201,7 +201,9 @@ managed repository. Generate a private key and keep the `.pem` **outside** this 
 `FACTORY_GITHUB_APP_PRIVATE_KEY_PATH` in `.env`, restart, and click **Settings → Pull request readiness → Check**:
 it shows the key file (path only), the App slug and bot login, the installation, a warning if the App is installed
 on all repositories, and fails unless Contents and Pull requests are *write* (other permissions are warnings). The
-check uses GET requests with an App JWT (RS256, 9 minutes) and never creates a token. The key is read only to sign.
+check uses the App JWT (RS256, 9 minutes) for `/app` and the repository's installation endpoint, and the
+read-only REST adapter (owner token or anonymous) for `/users/{slug}[bot]`. It never mints an installation
+token. A failed HTTP request shows its endpoint path and status. The key is read only to sign.
 
 ## Requirements (Windows)
 
@@ -410,7 +412,7 @@ stdin does not work. On 2026-12-26 with Copilot CLI 1.0.129 the **stdin** method
 `--disallow-temp-dir` (exit code 0, 8 s, 6.58 AI credits), so that flag is required too. The CLI rejects
 `--max-ai-credits` below 30.
 
-**Opt-in GitHub App readiness test** (GET requests with the App JWT plus minting one installation token; it never
+**Opt-in GitHub App readiness test** (readiness discovery plus minting one installation token; it never
 pushes, creates a branch or opens a pull request). It reads the two App variables from `.env`:
 
 ```powershell

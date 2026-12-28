@@ -92,7 +92,7 @@ class FakeGitHubReader:
 
     # Every call name recorded in `calls`; all of them are reads.
     READ_CALLS = frozenset({"get", "list", "status", "search", "timeline", "commit_pulls", "item", "token_info",
-                            "comments", "pulls", "pull", "branch", "check_runs"})
+                            "comments", "bot_user", "pulls", "pull", "branch", "check_runs"})
 
     provider_name = "fake-github"
 
@@ -122,6 +122,10 @@ class FakeGitHubReader:
     def token_info(self) -> TokenInfo:
         self.calls.append(("token_info",))
         return self.token
+
+    def get_bot_user_id(self, app_slug: str) -> int:
+        self.calls.append(("bot_user", app_slug))
+        raise GitHubError("No bot user configured in the fake reader.", code="GITHUB_NOT_FOUND")
 
     @property
     def auth_mode(self) -> str:

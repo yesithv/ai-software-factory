@@ -1,5 +1,5 @@
-"""Opt-in live readiness check of the GitHub App (Slice 9): GET requests with the App JWT plus minting one
-installation token. It writes nothing to the repository: no push, no branch, no pull request. Run it only on purpose:
+"""Opt-in live readiness check of the GitHub App (Slice 9): discovery plus minting one installation token.
+It writes nothing to the repository: no push, no branch, no pull request. Run it only on purpose:
 
     $env:FACTORY_LIVE_GITHUB_APP = "1"
     .\\.venv\\Scripts\\python.exe -m pytest -m live tests\\test_live_github_app.py -rA
@@ -17,6 +17,7 @@ import pytest
 from dotenv import load_dotenv
 
 from app.adapters.github_app import GitHubAppWriter
+from app.adapters.github_rest import GitHubRestReader
 from app.adapters.tls import build_ssl_context
 from app.config import PROJECT_ROOT, load_settings
 from app.logging_setup import forget_secret
@@ -35,9 +36,12 @@ def test_github_app_is_ready_and_can_mint_one_token():
     load_dotenv(PROJECT_ROOT / ".env", override=False)
     settings = load_settings()
     project = load_projects_file(settings.projects_file)[0]
+    verify = build_ssl_context(settings.ca_bundle)
+    reader = GitHubRestReader(token=settings.github_token, api_url=settings.github_api_url,
+                              timeout_s=settings.github_timeout_s, verify=verify)
     writer = GitHubAppWriter(client_id=settings.github_app_client_id,
                              private_key_path=settings.github_app_private_key_path, api_url=settings.github_api_url,
-                             timeout_s=settings.github_timeout_s, verify=build_ssl_context(settings.ca_bundle))
+                             get_bot_user_id=reader.get_bot_user_id, timeout_s=settings.github_timeout_s, verify=verify)
     try:
         readiness = PullRequestReadinessProbe(writer, settings).check(project)
         assert readiness.ok, readiness.reason
@@ -53,3 +57,4 @@ def test_github_app_is_ready_and_can_mint_one_token():
             forget_secret(token)
     finally:
         writer.close()
+        reader.close()
