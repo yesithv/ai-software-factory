@@ -69,6 +69,10 @@ def detail(run_id: int):
         stored = svc.pull_request_store.get(run.id)
         if stored is not None:
             return redirect(url_for("runs.detail", run_id=stored.development_run_id, _anchor="pull-request"))
+    if run.is_promotion:
+        stored = svc.promotion_store.get(run.id)
+        if stored is not None and stored.is_recorded:
+            return redirect(url_for("projects.detail", slug=run.project_slug, _anchor="promotion"))
     return render_template("run_detail.html", run=run, queue_position=position,
                            evidence=svc.evidence_store.by_runs([run.id]).get(run.id))
 

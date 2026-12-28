@@ -15,7 +15,7 @@ from .security import init_security, load_or_create_secret_key
 from .services.project_status_service import ProjectReader
 from .templating import register_template_helpers
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 log = get_logger("app")
 

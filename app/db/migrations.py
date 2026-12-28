@@ -17,8 +17,8 @@ from sqlalchemy import inspect
 from sqlalchemy.engine import Connection
 
 from ..logging_setup import get_logger
-from .models import (ApprovalDecisionRow, DevelopmentRunRow, EvidenceCandidateRow, EvidenceCheckRow, PullRequestRow,
-                     RunRow, immutability_triggers)
+from .models import (ApprovalDecisionRow, DevelopmentRunRow, EvidenceCandidateRow, EvidenceCheckRow, PromotionRow,
+                     PullRequestRow, RunRow, immutability_triggers)
 
 log = get_logger("db.migrations")
 
@@ -100,8 +100,26 @@ def migrate_5_to_6(connection: Connection) -> None:
                                        "AND dev_site_url IS NULL", (url, repository))
 
 
+# The production site of the first managed project (GitHub Pages deploys its stable branch at the root). Set once,
+# when the column is added; afterwards it is edited on the Projects page.
+_KNOWN_STABLE_SITES = {"yesithv/lego-custom-character": "https://yesithv.github.io/lego-custom-character/"}
+
+
+def migrate_6_to_7(connection: Connection) -> None:
+    """Slice 10: promotion pull requests (development branch to stable branch) and each project's production site."""
+    table = PromotionRow.__table__
+    table.create(connection, checkfirst=True)
+    for index in table.indexes:
+        index.create(connection, checkfirst=True)
+    if "stable_site_url" not in _columns(connection, "projects"):
+        connection.exec_driver_sql("ALTER TABLE projects ADD COLUMN stable_site_url VARCHAR(300)")
+        for repository, url in _KNOWN_STABLE_SITES.items():
+            connection.exec_driver_sql("UPDATE projects SET stable_site_url = ? WHERE lower(repository) = ? "
+                                       "AND stable_site_url IS NULL", (url, repository))
+
+
 MIGRATIONS: dict[int, Callable[[Connection], None]] = {2: migrate_1_to_2, 3: migrate_2_to_3, 4: migrate_3_to_4,
-                                                       5: migrate_4_to_5, 6: migrate_5_to_6}
+                                                       5: migrate_4_to_5, 6: migrate_5_to_6, 7: migrate_6_to_7}
 LATEST_VERSION = max(MIGRATIONS)
 
 

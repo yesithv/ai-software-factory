@@ -498,6 +498,18 @@ code.path, code.hash { white-space: normal; overflow-wrap: anywhere; word-break:
 .feedback-history li.is-viewing { background: var(--ai-bg); border-radius: 8px; padding-bottom: 0.55rem; }
 .feedback-label { margin: 0.4rem 0 0; font-weight: 600; }
 .feedback-text { max-height: 12rem; margin-top: 0.25rem; }
+/* Promotion to the stable branch (Slice 10) */
+.promotion-card, .promotion-card dd, .promotion-status, .promotion-latest { min-width: 0; overflow-wrap: anywhere; }
+.promotion-latest { margin: 0 0 0.5rem; }
+.promotion-status { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: 0.25rem; }
+.promotion-issue-states li { min-width: 0; overflow-wrap: anywhere; }
+.commit-list, .promotion-candidates { list-style: none; margin: 0 0 0.5rem; padding: 0; display: grid; gap: 0.4rem; }
+.commit-list li { min-width: 0; overflow-wrap: anywhere; }
+.commit-subject { overflow-wrap: anywhere; }
+.promotion-candidates li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.15rem 0.5rem; align-items: baseline; min-width: 0; }
+.promotion-candidates label { min-width: 0; overflow-wrap: anywhere; cursor: pointer; }
+.promotion-candidates .cell-sub { grid-column: 2; overflow-wrap: anywhere; }
+.promotion-form { min-width: 0; }
 #feedback textarea { width: 100%; resize: vertical; min-height: 6rem; }
 
 /* ---------- Responsive ---------- */

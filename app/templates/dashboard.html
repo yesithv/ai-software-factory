@@ -168,7 +168,7 @@
       {% for run in recent_runs %}
       <li>
         <a class="issue-link" href="{{ url_for('runs.detail', run_id=run.id) }}">#{{ run.id }}</a>
-        <span><span class="issue-number">Issue #{{ run.issue_number }}</span> {{ run.issue_title or "" }} <span class="muted small">{{ run.kind_label }}</span></span>
+        <span>{% if run.is_promotion %}{{ run.issue_title or "Promotion" }}{% else %}<span class="issue-number">Issue #{{ run.issue_number }}</span> {{ run.issue_title or "" }}{% endif %} <span class="muted small">{{ run.kind_label }}</span></span>
         {% if run.is_active %}{{ ui.run_status_inline(run, positions.get(run.id)) }}
         {% else %}<span>{{ ui.run_state_badge(run) }} <span class="muted small" title="{{ (run.finished_at or run.queued_at)|utc }}">{{ (run.finished_at or run.queued_at)|reltime }}</span></span>{% endif %}
       </li>

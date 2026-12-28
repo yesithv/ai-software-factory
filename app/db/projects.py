@@ -14,7 +14,7 @@ from .models import ProjectRow
 log = get_logger("projects")
 
 _FIELDS = ("slug", "name", "repository", "dev_branch", "stable_branch", "stack", "description",
-           "github_project_url", "dev_site_url", "max_batch_size", "project_status_field",
+           "github_project_url", "dev_site_url", "stable_site_url", "max_batch_size", "project_status_field",
            "project_approval_type_field", "project_approval_decision_field")
 
 
@@ -57,6 +57,14 @@ class SqlProjectRepository:
         with self._db.session() as session:
             row = session.scalar(select(ProjectRow).order_by(ProjectRow.created_at, ProjectRow.id).limit(1))
             return _to_config(row) if row else None
+
+    def branches_for(self, repository: str) -> tuple[str, str] | None:
+        """The (development, stable) branches of the project that manages this repository, if one does. The GitHub
+        App writer only opens pull requests between these branches (Slice 10)."""
+        with self._db.session() as session:
+            row = session.scalar(select(ProjectRow).where(func.lower(ProjectRow.repository) ==
+                                                          (repository or "").lower()))
+            return (row.dev_branch, row.stable_branch) if row else None
 
     def count(self) -> int:
         with self._db.session() as session:

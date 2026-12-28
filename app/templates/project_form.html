@@ -56,6 +56,7 @@
     {{ field("max_batch_size", "Maximum batch size", "How many issues one batch analysis may include (1 to %d)."|format(max_batch), type="number", required=True, attrs='min="1" max="%d" step="1"'|format(max_batch)) }}
     {{ field("github_project_url", "GitHub Project URL", "Optional link to the project board, for example https://github.com/users/you/projects/1.", type="url", attrs='spellcheck="false"') }}
     {{ field("dev_site_url", "Dev site URL", "Optional. Shown after a pull request is merged into the development branch, for example https://you.github.io/repository/dev/.", type="url", attrs='spellcheck="false" maxlength="300"') }}
+    {{ field("stable_site_url", "Production site URL", "Optional. Shown after a promotion pull request is merged into the stable branch, for example https://you.github.io/repository/.", type="url", attrs='spellcheck="false" maxlength="300"') }}
   </div>
   {{ field("description", "Description", "Optional. Up to 500 characters.", type="textarea", attrs='maxlength="500"') }}
   <div class="form-actions">

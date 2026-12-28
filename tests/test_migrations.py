@@ -1,4 +1,4 @@
-"""Schema migrations v1 -> v2 -> v3 -> v4 -> v5 -> v6 against a database created by the v0.1.0 code."""
+"""Schema migrations v1 -> v2 -> ... -> v7 against a database created by the v0.1.0 code."""
 
 from __future__ import annotations
 
@@ -14,8 +14,10 @@ from app.config import Settings
 from app.db.approvals import SqlApprovalStore
 from app.db.database import SCHEMA_VERSION, Database
 from app.db.evidence import SqlEvidenceStore
-from app.db.migrations import migrate_1_to_2, migrate_2_to_3, migrate_3_to_4, migrate_4_to_5, migrate_5_to_6
+from app.db.migrations import (migrate_1_to_2, migrate_2_to_3, migrate_3_to_4, migrate_4_to_5, migrate_5_to_6,
+                               migrate_6_to_7)
 from app.db.projects import SqlProjectRepository
+from app.db.promotions import SqlPromotionStore
 from app.db.proposals import SqlProposalStore
 from app.db.pull_requests import SqlPullRequestStore
 from app.db.runs import DuplicateRunError, RunRepository
@@ -73,7 +75,7 @@ def test_fixture_is_a_v01_database():
 def test_migration_preserves_every_v01_row_and_backs_up_first(migrated):
     path, db, before, backup = migrated
     after = snapshot(path)
-    assert before["version"] == 1 and after["version"] == SCHEMA_VERSION == 6
+    assert before["version"] == 1 and after["version"] == SCHEMA_VERSION == 7
     assert after["counts"] == before["counts"] == {"projects": 2, "issue_snapshots": 3, "proposals": 3, "runs": 5}
     assert after["proposals"] == before["proposals"]  # payloads byte-for-byte identical
     assert after["runs"] == before["runs"] and after["snapshots"] == before["snapshots"]
@@ -371,7 +373,7 @@ def test_migration_5_to_6_adds_pull_requests_and_the_dev_site_url(tmp_path):
     db = Database(f"sqlite:///{path.as_posix()}")
     backup = db.init_schema()
     after = snapshot(path)
-    assert (before["version"], after["version"]) == (5, SCHEMA_VERSION) and SCHEMA_VERSION == 6
+    assert (before["version"], after["version"]) == (5, SCHEMA_VERSION)
     for key in ("counts", "proposals", "runs", "snapshots"):
         assert after[key] == before[key], key
     assert _development_rows(path) == development_before
@@ -399,4 +401,84 @@ def test_migration_5_to_6_adds_pull_requests_and_the_dev_site_url(tmp_path):
     store.create(2, **common)
     with pytest.raises(IntegrityError):  # at most one recorded pull request per development run
         store.update(2, number=8)
+    db.dispose()
+
+
+# ---------------------------------------------------------------- v6 -> v7 (Slice 10, promotions)
+
+
+def v06_database(folder: Path) -> Path:
+    """A schema version 6 database (v0.3.0, the latest before Slice 10) with a pull request merged into dev."""
+    path = v05_database(folder)
+    db = Database(f"sqlite:///{path.as_posix()}")
+    with db.engine.begin() as connection:
+        migrate_5_to_6(connection)
+        connection.exec_driver_sql("PRAGMA user_version = 6")
+        connection.exec_driver_sql(
+            "INSERT INTO runs (project_id, issue_number, issue_title, kind, \"trigger\", state, provider, model, "
+            "prompt_version, queued_at, attempts, warnings_count) SELECT id, 94, 'Ajustar el íconos', 'pull_request', "
+            "'manual', 'succeeded', 'github-app', 'factory-bot[bot]', 'pull-request/v1', '2026-12-28 10:00:00', 1, 0 "
+            "FROM projects WHERE slug = 'run-for-win'")
+        connection.exec_driver_sql(
+            "INSERT INTO pull_requests (run_id, development_run_id, approval_hash, branch, base_branch, base_sha, "
+            "diff_sha256, title, result, number, url, pushed, state, check_runs, warnings, created_at, updated_at) "
+            "SELECT max(id), 1, 'd30b734c', 'factory/issue-94-d30b734c', 'dev', 'aaaa', 'bbbb', "
+            "'Ajustar el íconos (#94)', 'opened', 95, 'https://github.com/o/r/pull/95', 1, 'merged', '[]', '[]', "
+            "'2026-12-28 10:00:00', '2026-12-28 11:00:00' FROM runs")
+    db.dispose()
+    return path
+
+
+def _pull_request_rows(path: Path) -> list:
+    connection = sqlite3.connect(path)
+    try:
+        return connection.execute("SELECT * FROM pull_requests ORDER BY run_id").fetchall()
+    finally:
+        connection.close()
+
+
+def test_migration_6_to_7_adds_promotions_and_the_production_site_url(tmp_path):
+    path = v06_database(tmp_path)
+    before, pull_requests_before = snapshot(path), _pull_request_rows(path)
+    assert before["version"] == 6 and "promotions" not in before["tables"] and len(pull_requests_before) == 1
+    db = Database(f"sqlite:///{path.as_posix()}")
+    backup = db.init_schema()
+    after = snapshot(path)
+    assert (after["version"], SCHEMA_VERSION) == (7, 7)
+    for key in ("counts", "proposals", "runs", "snapshots"):
+        assert after[key] == before[key], key
+    assert _pull_request_rows(path) == pull_requests_before and _development_rows(path)
+    assert "promotions" in after["tables"]
+    assert backup is not None and backup.name.startswith("factory.v6.") and snapshot(backup)["version"] == 6
+    projects = SqlProjectRepository(db)
+    assert projects.get("run-for-win").stable_site_url == "https://yesithv.github.io/lego-custom-character/"
+    assert projects.get("run-for-win").dev_site_url == "https://yesithv.github.io/lego-custom-character/dev/"
+    assert projects.get("synthetic").stable_site_url is None
+    assert SqlPullRequestStore(db).merged_issue_numbers("run-for-win", "dev") == [94]
+
+    assert db.init_schema() is None  # idempotent
+    with db.engine.begin() as connection:
+        migrate_6_to_7(connection)
+    connection = sqlite3.connect(path)
+    try:
+        assert [row[1] for row in connection.execute("PRAGMA table_info(projects)")].count("stable_site_url") == 1
+    finally:
+        connection.close()
+
+    runs = RunRepository(db)
+    run = runs.start(runs.create("run-for-win", 0, provider="github-app", model="factory-bot[bot]",
+                                 prompt_version="promotion/v1", kind="promotion").id)
+    store = SqlPromotionStore(db)
+    store.create(run.id, dev_branch="dev", stable_branch="main", head_sha="c" * 40, title="Promote dev to main",
+                 closing_issues=[94], issue_titles={94: "Ajustar el íconos"})
+    with pytest.raises(DuplicateRunError):  # one active promotion per project
+        runs.create("run-for-win", 0, provider="github-app", model="m", prompt_version="promotion/v1",
+                    kind="promotion")
+    assert store.latest("run-for-win") is None  # nothing recorded until GitHub returns a number
+    store.update(run.id, number=96, url="https://github.com/o/r/pull/96", state="open", issue_states={94: "open"})
+    recorded = store.latest("run-for-win")
+    assert (recorded.number, recorded.closing_issues, recorded.issue_title(94)) == (96, [94], "Ajustar el íconos")
+    assert recorded.issue_state_label(94) == ("Still open", "warning")
+    assert store.open_for("run-for-win").number == 96 and store.recorded_by_number("run-for-win", 96) is not None
+    assert store.open_for("synthetic") is None
     db.dispose()

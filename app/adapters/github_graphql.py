@@ -31,7 +31,7 @@ from .tls import build_ssl_context, is_certificate_error
 log = get_logger("github.graphql")
 
 GRAPHQL_PATH = "/graphql"
-USER_AGENT = "ai-software-factory/0.3 (read-only)"
+USER_AGENT = "ai-software-factory/0.4 (read-only)"
 MAX_PROJECT_PAGES = 10
 
 _LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")

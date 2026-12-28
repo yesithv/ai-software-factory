@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% import "partials/_promotion.html" as promotion_ui with context %}
+{% block title %}{{ project.name }}{% endblock %}
+{% block content %}
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="{{ url_for('projects.index') }}">Projects</a> <span aria-hidden="true">/</span> <span>{{ project.name }}</span></nav>
+<div class="page-header">
+  <div>
+    <h1>{{ project.name }}{% if active_project and project.slug == active_project.slug %} {{ ui.badge("Active", "success") }}{% endif %}</h1>
+    {% if project.description %}<p class="page-subtitle">{{ project.description }}</p>{% endif %}
+  </div>
+  <div class="page-actions">
+    {% if not active_project or project.slug != active_project.slug %}
+    <form method="post" action="{{ url_for('projects.activate') }}" class="inline-form">
+      {{ ui.csrf_field() }}
+      <input type="hidden" name="slug" value="{{ project.slug }}">
+      <input type="hidden" name="next" value="{{ url_for('projects.detail', slug=project.slug) }}">
+      <button class="btn btn-secondary" type="submit">Set as active project</button>
+    </form>
+    {% endif %}
+    <a class="btn btn-ghost" href="{{ url_for('projects.edit', slug=project.slug) }}">Edit project</a>
+  </div>
+</div>
+
+<div class="grid grid-2 project-detail-grid">
+  <section class="card" aria-labelledby="project-meta-heading">
+    <h2 id="project-meta-heading">Repository</h2>
+    <dl class="meta-list">
+      <div><dt>Repository</dt><dd>{{ ui.external_link(project.repository_url, project.repository) }}</dd></div>
+      <div><dt>Branches</dt><dd>Development <code>{{ project.dev_branch }}</code> · Stable <code>{{ project.stable_branch }}</code></dd></div>
+      <div><dt>Stack</dt><dd>{{ project.stack }}</dd></div>
+      <div><dt>Dev site</dt><dd>{% if project.dev_site_url %}{{ ui.external_link(project.dev_site_url, project.dev_site_url) }}{% else %}<span class="muted">Not configured</span>{% endif %}</dd></div>
+      <div><dt>Production site</dt><dd>{% if project.stable_site_url %}{{ ui.external_link(project.stable_site_url, project.stable_site_url) }}{% else %}<span class="muted">Not configured</span>{% endif %}</dd></div>
+      <div><dt>GitHub Actions</dt><dd>{{ ui.external_link(project.actions_url, "Open workflows") }}</dd></div>
+      <div><dt>Pull request readiness</dt><dd>{% if readiness %}{{ ui.badge(readiness.label[0], readiness.label[1]) }} <span class="muted small">checked {{ readiness.checked_at|utc }}</span>{% else %}<span class="muted">Not checked yet.</span>{% endif %} <a href="{{ url_for('settings.index', _anchor='pull-request-settings') }}">Settings</a></dd></div>
+    </dl>
+  </section>
+
+  {{ promotion_ui.promotion_card(overview, project) }}
+</div>
+{% endblock %}

@@ -4,7 +4,7 @@
 <div class="page-header">
   <div>
     <h1>Executions</h1>
-    <p class="page-subtitle">History of analysis runs, Evidence Checks, development runs and pull requests: state, timing, model and errors. Only a pull request run writes to GitHub (one branch and one pull request, after your confirmation).</p>
+    <p class="page-subtitle">History of analysis runs, Evidence Checks, development runs, pull requests and promotions: state, timing, model and errors. Only pull request runs (one branch and one pull request) and promotion runs (one pull request from the development branch to the stable branch) write to GitHub, after your confirmation.</p>
   </div>
 </div>
 
@@ -66,16 +66,16 @@
       <tr>
         <td data-label="Execution"><div><a class="issue-link" href="{{ url_for('runs.detail', run_id=run.id) }}">#{{ run.id }}</a> <span class="muted small">{{ run.kind_label }} · {{ run.trigger_label }}</span></div></td>
         <td data-label="Issue">
-          <div><span class="issue-number">#{{ run.issue_number }}</span> {{ run.issue_title or "" }}
+          <div>{% if run.is_promotion %}<span class="muted">No single Issue</span>{% else %}<span class="issue-number">#{{ run.issue_number }}</span>{% endif %} {{ run.issue_title or "" }}
           <span class="muted small cell-sub">{{ run.project_name }}</span></div>
         </td>
         <td data-label="State">{% if run.is_active %}{{ ui.run_status_inline(run, positions.get(run.id)) }}{% else %}{{ ui.run_state_badge(run) }}{% endif %}</td>
-        <td data-label="Evidence check">{% if ev %}{{ ui.badge(EVIDENCE_STATUS[ev.status][0], EVIDENCE_STATUS[ev.status][1]) }}{% elif run.is_development or run.is_pull_request %}<span class="muted">Not applicable</span>{% elif run.is_active %}<span class="muted">Not available yet</span>{% else %}<span class="muted">None</span>{% endif %}</td>
+        <td data-label="Evidence check">{% if ev %}{{ ui.badge(EVIDENCE_STATUS[ev.status][0], EVIDENCE_STATUS[ev.status][1]) }}{% elif run.is_development or run.is_pull_request or run.is_promotion %}<span class="muted">Not applicable</span>{% elif run.is_active %}<span class="muted">Not available yet</span>{% else %}<span class="muted">None</span>{% endif %}</td>
         <td data-label="Started"><span title="{{ (run.started_at or run.queued_at)|utc }}">{{ (run.started_at or run.queued_at)|reltime }}</span></td>
         <td data-label="Duration">{{ run.duration_ms|duration }} <span class="muted small cell-sub"><code>{{ run.model }}</code></span></td>
         <td data-label="Result"><div>
           {%- if run.state.value == "succeeded" -%}
-            {% if run.is_analysis %}Proposal created{% if run.warnings_count %} · {{ run.warnings_count }} warning{{ "" if run.warnings_count == 1 else "s" }}{% endif %}{% elif run.is_development %}Diff ready for review{% if run.warnings_count %} · {{ run.warnings_count }} warning{{ "" if run.warnings_count == 1 else "s" }}{% endif %}{% elif run.is_pull_request %}Pull request recorded{% else %}Evidence Check stored{% endif %}
+            {% if run.is_analysis %}Proposal created{% if run.warnings_count %} · {{ run.warnings_count }} warning{{ "" if run.warnings_count == 1 else "s" }}{% endif %}{% elif run.is_development %}Diff ready for review{% if run.warnings_count %} · {{ run.warnings_count }} warning{{ "" if run.warnings_count == 1 else "s" }}{% endif %}{% elif run.is_pull_request or run.is_promotion %}Pull request recorded{% else %}Evidence Check stored{% endif %}
           {%- elif run.error_code -%}
             <code>{{ run.error_code }}</code>
           {%- elif run.is_active -%}

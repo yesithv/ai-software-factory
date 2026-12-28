@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}Promotion preview · {{ project.name }}{% endblock %}
+{% block content %}
+{% set compare = plan.compare %}
+{% set installation = plan.installation %}
+{% set content = plan.content %}
+{% set listed = compare.commits[:100] %}
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="{{ url_for('projects.index') }}">Projects</a> <span aria-hidden="true">/</span> <a href="{{ url_for('projects.detail', slug=project.slug) }}">{{ project.name }}</a> <span aria-hidden="true">/</span> <span>Promotion preview</span></nav>
+<div class="page-header">
+  <div>
+    <h1>Promote {{ project.dev_branch }} to {{ project.stable_branch }}</h1>
+    <p class="page-subtitle">{{ project.name }} · {{ project.repository }}. Review everything below; nothing has been written to GitHub yet.</p>
+  </div>
+</div>
+
+<section class="card" aria-labelledby="writes-heading">
+  <div class="card-header"><h2 id="writes-heading">GitHub write on confirm</h2>{{ ui.badge("Exactly 1 write", "warning") }}</div>
+  <ol class="pr-writes">
+    <li>Open a pull request from <code>{{ project.dev_branch }}</code> to <code>{{ project.stable_branch }}</code></li>
+  </ol>
+  <p class="muted small">The Factory first mints a short-lived installation token for {{ project.repository }} only, with Pull requests (write) and nothing else. It never pushes, merges, approves, comments, labels, closes Issues through the API or touches <code>{{ project.dev_branch }}</code> or <code>{{ project.stable_branch }}</code> directly. GitHub closes the ticked Issues only when you merge the pull request into <code>{{ project.stable_branch }}</code>.</p>
+  {% if plan.warnings %}
+  <div class="banner banner-warning" role="status">
+    {{ ui.icon("alert") }}
+    <div><p><strong>Warnings</strong></p><ul class="plain-list">{% for item in plan.warnings %}<li>{{ item }}</li>{% endfor %}</ul></div>
+  </div>
+  {% endif %}
+</section>
+
+<section class="card" aria-labelledby="branches-heading">
+  <div class="card-header"><h2 id="branches-heading">Branches and identity</h2></div>
+  <dl class="meta-list">
+    <div><dt>Head</dt><dd><code>{{ project.dev_branch }}</code> at <code class="hash" title="{{ plan.head_sha }}">{{ plan.head_sha[:12] }}</code> <span class="muted small cell-sub">If {{ project.dev_branch }} moves before you confirm, the Factory refuses and asks you to prepare again.</span></dd></div>
+    <div><dt>Base</dt><dd><code>{{ project.stable_branch }}</code></dd></div>
+    <div><dt>Ahead</dt><dd><strong>{{ compare.ahead_by }} commit{{ "" if compare.ahead_by == 1 else "s" }}</strong> that {{ project.stable_branch }} does not have{% if compare.url %} · {{ ui.external_link(compare.url, "Compare on GitHub") }}{% endif %}</dd></div>
+    <div><dt>Behind</dt><dd>{{ compare.behind_by }} commit{{ "" if compare.behind_by == 1 else "s" }} <span class="muted small cell-sub">Information only.</span></dd></div>
+    <div><dt>Bot identity</dt><dd><code>{{ installation.bot_login }}</code> <span class="muted small cell-sub">You approve and merge its pull request as code owner.</span></dd></div>
+  </dl>
+</section>
+
+<form method="post" action="{{ url_for('projects.promotion_open', slug=project.slug) }}" class="promotion-form" data-disable-on-submit>
+  {{ ui.csrf_field() }}
+  <input type="hidden" name="head_sha" value="{{ plan.head_sha }}">
+  <input type="hidden" name="selection" value="1">
+
+  <section class="card" aria-labelledby="commits-heading">
+    <div class="card-header"><h2 id="commits-heading">Commits</h2><span class="muted small">{{ compare.total_commits }} commit{{ "" if compare.total_commits == 1 else "s" }} from {{ project.dev_branch }}</span></div>
+    <ul class="commit-list">
+      {% for commit in listed %}
+      <li><code class="hash" title="{{ commit.sha }}">{{ commit.short_sha }}</code> <span class="commit-subject">{{ commit.first_line or "(no message)" }}</span>{% if commit.author %} <span class="muted small">{{ commit.author }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% if compare.total_commits > listed|length %}<p class="muted small">and {{ compare.total_commits - listed|length }} more</p>{% endif %}
+  </section>
+
+  <section class="card" aria-labelledby="close-heading">
+    <div class="card-header"><h2 id="close-heading">Issues to close</h2><span class="muted small">{{ plan.candidates|length }} open Issue{{ "" if plan.candidates|length == 1 else "s" }} found</span></div>
+    <p class="small">Ticked Issues get <code>Closes #N</code> in the description, so GitHub closes them when you merge into <code>{{ project.stable_branch }}</code>. Unticked ones get <code>Refs #N</code>.</p>
+    {% if plan.candidates %}
+    <ul class="promotion-candidates">
+      {% for issue in plan.candidates %}
+      <li>
+        <input type="checkbox" id="issue-{{ issue.number }}" name="issue" value="{{ issue.number }}"{% if plan.is_ticked(issue.number) %} checked{% endif %}>
+        <label for="issue-{{ issue.number }}"><span class="issue-number">#{{ issue.number }}</span> {{ issue.title }}</label>
+        <span class="muted small cell-sub">{% if issue.source == "factory" %}A Factory pull request for it was merged into {{ project.dev_branch }}{% else %}Referenced in a commit message{% endif %} · {{ ui.external_link(issue.url, "Open on GitHub") }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted small">No open Issue was found among the Factory pull requests merged into {{ project.dev_branch }} or the Issues referenced in the commits.</p>
+    {% endif %}
+  </section>
+
+  <section class="card" aria-labelledby="anyway-heading">
+    <div class="card-header"><h2 id="anyway-heading">Issues that will close anyway</h2>{% if plan.keyword_issues %}{{ ui.badge("%d Issue%s"|format(plan.keyword_issues|length, "" if plan.keyword_issues|length == 1 else "s"), "warning") }}{% endif %}</div>
+    {% if plan.keyword_issues %}
+    <p class="small">These commit messages contain closing keywords (for example <code>Fixes #N</code>). They will also close when merged into <code>{{ project.stable_branch }}</code>, whatever you tick; they cannot be unticked.</p>
+    <ul class="plain-list">
+      {% for issue in plan.keyword_issues %}
+      <li><span class="issue-number">#{{ issue.number }}</span> {{ issue.title or "(title not read)" }} <span class="muted small">{{ issue.state }}</span> · {{ ui.external_link(issue.url, "Open on GitHub") }}</li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted small">None: no commit message contains a closing keyword.</p>
+    {% endif %}
+  </section>
+
+  <section class="card" aria-labelledby="title-heading">
+    <div class="card-header"><h2 id="title-heading">Title and description</h2>{% if content.truncated %}{{ ui.badge("Commit list shortened", "warning") }}{% endif %}</div>
+    <p class="pr-title"><strong>{{ content.title }}</strong></p>
+    <pre class="raw-output pr-body">{{ content.body }}</pre>
+    <p class="muted small">Rendered for the Issues ticked when this preview was built. After changing the ticks, click Update preview to see the new description.</p>
+  </section>
+
+  <section class="card" aria-labelledby="confirm-heading">
+    <h2 id="confirm-heading">Confirm</h2>
+    <div class="card-actions">
+      <button class="btn btn-primary btn-wrap" type="submit" data-busy-text="Opening the promotion pull request…">Open promotion pull request</button>
+      <button class="btn btn-secondary" type="submit" formaction="{{ url_for('projects.promotion_preview', slug=project.slug, _method='POST') }}" data-busy-text="Updating…">Update preview</button>
+      <a class="btn btn-ghost" href="{{ url_for('projects.detail', slug=project.slug, _anchor='promotion') }}">Cancel</a>
+    </div>
+    <p class="muted small">The Factory checks everything again before it writes, including that {{ project.dev_branch }} is still at <code>{{ plan.head_sha[:12] }}</code>. A second click returns the same pull request; it never opens a second one. Merge it with <strong>Create a merge commit</strong>, then check that {{ project.dev_branch }} still exists.</p>
+  </section>
+</form>
+{% endblock %}

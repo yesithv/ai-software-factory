@@ -41,7 +41,9 @@ def test_github_app_is_ready_and_can_mint_one_token():
                               timeout_s=settings.github_timeout_s, verify=verify)
     writer = GitHubAppWriter(client_id=settings.github_app_client_id,
                              private_key_path=settings.github_app_private_key_path, api_url=settings.github_api_url,
-                             get_bot_user_id=reader.get_bot_user_id, timeout_s=settings.github_timeout_s, verify=verify)
+                             get_bot_user_id=reader.get_bot_user_id, timeout_s=settings.github_timeout_s, verify=verify,
+                             project_branches=lambda repository: (project.dev_branch, project.stable_branch)
+                             if repository.lower() == project.repository.lower() else None)
     try:
         readiness = PullRequestReadinessProbe(writer, settings).check(project)
         assert readiness.ok, readiness.reason

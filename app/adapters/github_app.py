@@ -7,6 +7,9 @@ Every request passes an allowlist before it is sent (an httpx request hook):
     POST /app/installations/{id}/access_tokens    installation token             (App JWT)
     POST /repos/{owner}/{repo}/pulls              open the pull request          (installation token)
 
+The token request must name only the project's repository and at most Contents and Pull requests. The pull request's
+JSON body must have (head, base) = (`factory/issue-<n>-<hash8>`, development branch) or (development branch, stable
+branch) of the project that manages the repository (Slice 10); anything else raises WriteNotAllowed before it is sent.
 The bot user ID is read separately through the read-only REST adapter. Anything else (other paths,
 PATCH, PUT, DELETE: merges, reviews, comments, labels, Projects) raises
 WriteNotAllowed. The private key is read from disk only to sign a JWT and is never kept, logged or shown. JWTs and
@@ -17,12 +20,13 @@ The third write, the branch push, is the guarded `git push` in app.services.deve
 
 from __future__ import annotations
 
+import json as jsonlib
 import re
 import ssl
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 from urllib.parse import urlparse
 
 import httpx
@@ -35,17 +39,23 @@ from ..schemas.pull_request import AppInstallation, InstallationToken, PullReque
 from .github_rest import APP_SLUG_RE, GITHUB_ACCEPT, GITHUB_API_VERSION, pull_request_info
 from .tls import build_ssl_context, is_certificate_error
 
-USER_AGENT = "ai-software-factory/0.3 (github-app)"
+USER_AGENT = "ai-software-factory/0.4 (github-app)"
 JWT_BACKDATE_S = 60   # GitHub recommends iat 60 seconds in the past against clock drift
 JWT_LIFETIME_S = 540  # exp at most 10 minutes after iat
 _TOKEN_ENDPOINT = re.compile(r"/app/installations/[1-9][0-9]{0,18}/access_tokens")
 _AUTH_SCOPE = "factory.github_app.auth_scope"
+FACTORY_HEAD_RE = re.compile(r"factory/issue-[1-9][0-9]{0,9}-[0-9a-f]{8}")
+# The widest installation token the Factory ever asks for (development pull requests: push the branch and open it).
+TOKEN_PERMISSIONS = {"contents": "write", "pull_requests": "write"}
+# A promotion only opens a pull request between existing branches (least privilege).
+PROMOTION_TOKEN_PERMISSIONS = {"pull_requests": "write"}
 
 
 @dataclass(frozen=True)
 class _AuthScope:
     repository: str
     app_jwt_auth: bool
+    branches: tuple[str, str] | None = None  # (development, stable) of the project, for POST pulls
 
 
 def ensure_allowed_request(method: str, path: str, *, repository: str, app_jwt_auth: bool) -> None:
@@ -58,6 +68,36 @@ def ensure_allowed_request(method: str, path: str, *, repository: str, app_jwt_a
     if not allowed:
         raise WriteNotAllowed(f"Blocked GitHub {method} request to {path.partition('?')[0]}: "
                               "not on the pull request allowlist.")
+
+
+def ensure_allowed_pull(head: object, base: object, *, dev_branch: str, stable_branch: str) -> None:
+    """The only pull requests the Factory opens: `factory/issue-<n>-<hash8>` → development branch (Slice 9) and
+    development branch → stable branch (the promotion, Slice 10)."""
+    allowed = (isinstance(head, str) and isinstance(base, str) and bool(dev_branch) and bool(stable_branch)
+               and dev_branch != stable_branch
+               and ((FACTORY_HEAD_RE.fullmatch(head) is not None and base == dev_branch)
+                    or (head == dev_branch and base == stable_branch)))
+    if not allowed:
+        raise WriteNotAllowed(f"Blocked pull request from {str(head)[:100]!r} to {str(base)[:100]!r}: only "
+                              f"factory/issue-<n>-<hash8> → {dev_branch} and {dev_branch} → {stable_branch} are "
+                              "allowed.")
+
+
+def ensure_allowed_permissions(permissions: Mapping[str, str]) -> dict[str, str]:
+    """A non-empty subset of Contents and Pull requests (read or write); nothing else is ever requested."""
+    checked = {str(name): str(level) for name, level in (permissions or {}).items()}
+    if not checked or any(name not in TOKEN_PERMISSIONS or level not in ("read", "write")
+                          for name, level in checked.items()):
+        raise WriteNotAllowed(f"Blocked installation token request with permissions {sorted(checked)}: only "
+                              "contents and pull_requests may be requested.")
+    return checked
+
+
+def _ensure_allowed_token_body(body: object, repository: str) -> None:
+    if (not isinstance(body, dict) or set(body) != {"repositories", "permissions"}
+            or body["repositories"] != [repository.split("/", 1)[1]] or not isinstance(body["permissions"], dict)):
+        raise WriteNotAllowed("Blocked installation token request: it must name only the project's repository.")
+    ensure_allowed_permissions(body["permissions"])
 
 
 def app_jwt(client_id: str, key_path: Path, *, now: float | None = None) -> str:
@@ -87,12 +127,14 @@ class GitHubAppWriter:
 
     def __init__(self, *, client_id: str | None, private_key_path: Path | None,
                  get_bot_user_id: Callable[[str], int],
+                 project_branches: Callable[[str], tuple[str, str] | None],
                  api_url: str = "https://api.github.com", timeout_s: float = 15.0,
                  transport: httpx.BaseTransport | None = None, verify: ssl.SSLContext | bool | None = None,
                  clock: Callable[[], float] = time.time) -> None:
         self.client_id = client_id
         self.private_key_path = private_key_path
         self._get_bot_user_id = get_bot_user_id
+        self._project_branches = project_branches
         self._clock = clock
         self._timeout_s = timeout_s
         self._prefix = urlparse(api_url).path.rstrip("/")
@@ -137,12 +179,14 @@ class GitHubAppWriter:
 
     # ------------------------------------------------------------------ writes
 
-    def mint_token(self, installation: AppInstallation, repository: str) -> InstallationToken:
-        """A fresh installation token limited to this repository, Contents and Pull requests (write). The caller
-        keeps it in memory for one operation only. Tokens may use the longer format, so its length is not checked."""
+    def mint_token(self, installation: AppInstallation, repository: str, *,
+                   permissions: Mapping[str, str] | None = None) -> InstallationToken:
+        """A fresh installation token limited to this repository and `permissions` (by default Contents and Pull
+        requests, write; a promotion asks for Pull requests only). The caller keeps it in memory for one operation
+        only. Tokens may use the longer format, so its length is not checked."""
         repository = self._repository(repository)
         body = {"repositories": [repository.split("/", 1)[1]],
-                "permissions": {"contents": "write", "pull_requests": "write"}}
+                "permissions": ensure_allowed_permissions(TOKEN_PERMISSIONS if permissions is None else permissions)}
         response = self._request("POST", f"/app/installations/{installation.installation_id}/access_tokens",
                                  self._jwt(), _AuthScope(repository, app_jwt_auth=True),
                                  json=body, expected=(201,), what="an installation token")
@@ -157,13 +201,21 @@ class GitHubAppWriter:
         repository = self._repository(repository)
         if not isinstance(token, InstallationToken) or token.repository != repository:
             raise WriteNotAllowed("Opening a pull request requires an installation token scoped to this repository.")
+        branches = self._branches(repository)
+        ensure_allowed_pull(head, base, dev_branch=branches[0], stable_branch=branches[1])
         response = self._request("POST", f"/repos/{repository}/pulls", token.value,
-                                 _AuthScope(token.repository, app_jwt_auth=False),
+                                 _AuthScope(token.repository, app_jwt_auth=False, branches=branches),
                                  expected=(201,), what="the pull request",
                                  json={"title": title, "head": head, "base": base, "body": body, "draft": False})
         return pull_request_info(repository, self._json(response, dict))
 
     # ------------------------------------------------------------------ internals
+
+    def _branches(self, repository: str) -> tuple[str, str]:
+        branches = self._project_branches(repository)
+        if not branches or len(branches) != 2 or not all(isinstance(name, str) and name for name in branches):
+            raise WriteNotAllowed(f"Blocked pull request on {repository}: no configured project manages it.")
+        return branches[0], branches[1]
 
     def _enforce_allowlist(self, request: httpx.Request) -> None:
         path = request.url.raw_path.decode("ascii")
@@ -173,6 +225,19 @@ class GitHubAppWriter:
         if not isinstance(scope, _AuthScope):
             raise WriteNotAllowed("Blocked GitHub App request without a credential scope.")
         ensure_allowed_request(request.method, path, repository=scope.repository, app_jwt_auth=scope.app_jwt_auth)
+        if request.method != "POST":
+            return
+        try:
+            body = jsonlib.loads(request.content or b"null")
+        except ValueError:
+            raise WriteNotAllowed(f"Blocked GitHub POST request to {path}: the body is not JSON.") from None
+        if scope.app_jwt_auth:
+            _ensure_allowed_token_body(body, scope.repository)
+            return
+        if scope.branches is None or not isinstance(body, dict):
+            raise WriteNotAllowed(f"Blocked GitHub POST request to {path}: no project branches to check it against.")
+        ensure_allowed_pull(body.get("head"), body.get("base"), dev_branch=scope.branches[0],
+                            stable_branch=scope.branches[1])
 
     def _jwt(self) -> str:
         if not self.configured:

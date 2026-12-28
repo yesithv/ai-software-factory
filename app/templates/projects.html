@@ -16,7 +16,7 @@
   {% for project in projects %}
   <article class="card{% if active_project and project.slug == active_project.slug %} card-active{% endif %}">
     <div class="card-header">
-      <h2>{{ project.name }}</h2>
+      <h2><a href="{{ url_for('projects.detail', slug=project.slug) }}">{{ project.name }}</a></h2>
       {% if active_project and project.slug == active_project.slug %}{{ ui.badge("Active", "success") }}{% endif %}
     </div>
     {% if project.description %}<p class="muted">{{ project.description }}</p>{% endif %}
@@ -28,6 +28,7 @@
       <div><dt>GitHub Project</dt><dd>{% if project.github_project_url %}{{ ui.external_link(project.github_project_url, "Open board") }}{% else %}<span class="muted">Not configured</span>{% endif %}</dd></div>
     </dl>
     <div class="card-actions">
+      <a class="btn btn-secondary" href="{{ url_for('projects.detail', slug=project.slug, _anchor='promotion') }}">Promotion to {{ project.stable_branch }}<span class="visually-hidden"> for {{ project.name }}</span></a>
       {% if not active_project or project.slug != active_project.slug %}
       <form method="post" action="{{ url_for('projects.activate') }}">
         {{ ui.csrf_field() }}

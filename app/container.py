@@ -19,6 +19,7 @@ from .db.database import Database
 from .db.development import SqlDevelopmentStore
 from .db.evidence import SqlEvidenceStore
 from .db.projects import SqlProjectRepository
+from .db.promotions import SqlPromotionStore
 from .db.proposals import SqlProposalStore
 from .db.pull_requests import SqlPullRequestStore
 from .db.runs import RunRepository
@@ -42,6 +43,7 @@ from .services.health_service import HealthService
 from .services.issue_service import IssueService
 from .services.project_service import load_projects_file
 from .services.project_status_service import ProjectReader, ProjectStatusService
+from .services.promotion.service import PromotionService
 from .services.pull_request.readiness import PullRequestReadinessProbe
 from .services.pull_request.service import PullRequestService
 from .services.scheduler import AnalysisScheduler
@@ -76,6 +78,8 @@ class Services:
     pull_requests: PullRequestService
     pull_request_store: SqlPullRequestStore
     github_writer: GitHubWriter
+    promotions: PromotionService
+    promotion_store: SqlPromotionStore
     graphql: ProjectReader | None = None
 
     def close(self) -> None:
@@ -153,14 +157,19 @@ def build_services(
     execution.recover_interrupted()
     writer = github_writer or GitHubAppWriter(
         client_id=settings.github_app_client_id, private_key_path=settings.github_app_private_key_path,
-        get_bot_user_id=github.get_bot_user_id,
+        get_bot_user_id=github.get_bot_user_id, project_branches=projects.branches_for,
         api_url=settings.github_api_url, timeout_s=settings.github_timeout_s,
         verify=build_ssl_context(settings.ca_bundle))
     pull_request_store = SqlPullRequestStore(db)
+    pull_request_readiness = PullRequestReadinessProbe(writer, settings)
     pull_requests = PullRequestService(
         settings=settings, runs=runs, store=pull_request_store, development=development,
         development_store=development_store, github=github, writer=writer, workspace=development.workspace,
-        readiness=PullRequestReadinessProbe(writer, settings))
+        readiness=pull_request_readiness)
+    promotion_store = SqlPromotionStore(db)
+    promotions = PromotionService(settings=settings, runs=runs, store=promotion_store,
+                                  pull_request_store=pull_request_store, github=github, writer=writer,
+                                  readiness=pull_request_readiness)
     worker = AnalysisWorker(execution.execute, capacity=settings.queue_capacity, autostart=settings.start_worker)
     development_worker = AnalysisWorker(development.execute, capacity=1, autostart=settings.start_worker,
                                         name="development")
@@ -193,6 +202,8 @@ def build_services(
         pull_requests=pull_requests,
         pull_request_store=pull_request_store,
         github_writer=writer,
+        promotions=promotions,
+        promotion_store=promotion_store,
         graphql=graphql,
     )
 

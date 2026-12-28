@@ -75,7 +75,7 @@ class ImageDownloader:
         self._max_images = max_images
         self._max_bytes = max_bytes
         self._client = httpx.Client(timeout=timeout_s, transport=transport, verify=verify, follow_redirects=False,
-                                    headers={"User-Agent": "ai-software-factory/0.3 (read-only)", "Accept": "image/*"},
+                                    headers={"User-Agent": "ai-software-factory/0.4 (read-only)", "Accept": "image/*"},
                                     event_hooks={"request": [_enforce_get]})
 
     def close(self) -> None:

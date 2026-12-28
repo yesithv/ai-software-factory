@@ -1,0 +1,116 @@
+{# "Promotion to <stable>" card (Slice 10) on the project page. Prepare promotion only reads GitHub; the single write
+   (one pull request from the development branch to the stable branch) happens after the confirm click on the preview. #}
+{% import "partials/_ui.html" as ui with context %}
+
+{% macro promotion_card(overview, project) -%}
+{%- set compare = overview.compare -%}
+{%- set latest = overview.latest -%}
+<section id="promotion" class="card promotion-card" aria-labelledby="promotion-heading">
+  <div class="card-header">
+    <h2 id="promotion-heading">Promotion to {{ project.stable_branch }}</h2>
+    {% if compare %}{{ ui.badge("%d commit%s to promote"|format(compare.ahead_by, "" if compare.ahead_by == 1 else "s"), "info" if compare.ahead_by else "neutral") }}{% endif %}
+  </div>
+  <p class="small">Promotes <code>{{ project.dev_branch }}</code> to <code>{{ project.stable_branch }}</code> with one pull request opened by the GitHub App's bot, so you can approve and merge it as code owner. The Factory never merges, approves or closes Issues itself.</p>
+
+  {% if overview.error %}
+  {{ ui.error_panel(overview.error, "GitHub could not compare the branches") }}
+  {% elif compare %}
+  <dl class="meta-list">
+    <div><dt><code>{{ project.dev_branch }}</code> ahead of <code>{{ project.stable_branch }}</code></dt><dd><strong>{{ compare.ahead_by }} commit{{ "" if compare.ahead_by == 1 else "s" }}</strong>{% if compare.url %} · {{ ui.external_link(compare.url, "Compare on GitHub") }}{% endif %}</dd></div>
+    <div><dt><code>{{ project.dev_branch }}</code> behind <code>{{ project.stable_branch }}</code></dt><dd>{{ compare.behind_by }} commit{{ "" if compare.behind_by == 1 else "s" }}{% if compare.behind_by %} <span class="muted small cell-sub">Information only (for example the merge commits of earlier promotions). The Factory does not update {{ project.dev_branch }} from {{ project.stable_branch }}.</span>{% endif %}</dd></div>
+  </dl>
+  {% endif %}
+
+  <h3 class="subheading">Latest promotion pull request</h3>
+  {% if latest %}
+  <p class="promotion-latest">{{ ui.external_link(latest.url, "#%d on GitHub"|format(latest.number)) }} {{ ui.badge(latest.state_label[0], latest.state_label[1]) }} <span class="muted small">{{ latest.title }} · recorded {{ latest.created_at|utc }}</span></p>
+  {% else %}
+  <p class="muted small">None yet.</p>
+  {% endif %}
+
+  <div class="card-actions">
+    {% if overview.blocker %}
+    <button type="button" class="btn btn-primary" disabled aria-disabled="true" aria-describedby="promotion-blocked">Prepare promotion</button>
+    {% else %}
+    <a class="btn btn-primary" href="{{ url_for('projects.promotion_preview', slug=project.slug) }}">Prepare promotion</a>
+    <span class="muted small">Checks the App, the branches and the Issues on GitHub (read-only) and shows a preview. Nothing is written yet.</span>
+    {% endif %}
+  </div>
+  {% if overview.blocker %}
+  <div class="banner banner-warning" role="status" id="promotion-blocked">
+    {{ ui.icon("alert") }}
+    <p>{{ overview.blocker }}</p>
+  </div>
+  {% endif %}
+
+  {% if latest %}{{ promotion_status(latest, project) }}{% endif %}
+</section>
+{%- endmacro %}
+
+{% macro promotion_status(pr, project) -%}
+<div class="promotion-status" aria-labelledby="promotion-status-heading">
+  <h3 class="subheading" id="promotion-status-heading">Promotion pull request #{{ pr.number }}</h3>
+  {% if pr.state == "merged" %}
+  <div class="banner banner-success" role="status">
+    {{ ui.icon("check") }}
+    <p><strong>Merged into {{ pr.stable_branch }}.</strong>
+      {% if project.stable_site_url %}{{ ui.external_link(project.stable_site_url, "Open the production site") }} · {% endif %}
+      {{ ui.external_link(project.actions_url, "GitHub Actions") }}</p>
+  </div>
+  {% if pr.dev_branch_exists is false %}
+  <div class="banner banner-error" role="alert">
+    {{ ui.icon("alert") }}
+    <p><strong>The {{ pr.dev_branch }} branch was deleted after the merge. Open the pull request on GitHub and click Restore branch.</strong> {{ ui.external_link(pr.url, "Open pull request #%d"|format(pr.number)) }}</p>
+  </div>
+  {% elif pr.dev_branch_exists %}
+  <p class="small">{{ ui.icon("check", "icon icon-inline") }} <code>{{ pr.dev_branch }}</code> still exists on GitHub.</p>
+  {% endif %}
+  {% endif %}
+  <dl class="meta-list">
+    <div><dt>Pull request</dt><dd>{{ ui.external_link(pr.url, "#%d on GitHub"|format(pr.number)) }} {{ ui.badge(pr.state_label[0], pr.state_label[1]) }}</dd></div>
+    <div><dt>Branches</dt><dd><code>{{ pr.dev_branch }}</code> → <code>{{ pr.stable_branch }}</code></dd></div>
+    <div><dt>Head commit</dt><dd>{% if pr.pr_head_sha or pr.head_sha %}<code class="hash" title="{{ pr.pr_head_sha or pr.head_sha }}">{{ (pr.pr_head_sha or pr.head_sha)[:12] }}</code>{% else %}<span class="muted">Unknown</span>{% endif %}</dd></div>
+    <div><dt>Opened by</dt><dd>{% if pr.result == "existing" %}Found on GitHub and recorded{% if pr.bot_login %} (author {{ pr.bot_login }}){% endif %}{% else %}{{ pr.bot_login or "the GitHub App" }} <span class="muted small">for the Factory</span>{% endif %}</dd></div>
+    <div><dt>Recorded</dt><dd>{{ pr.created_at|utc }}</dd></div>
+  </dl>
+
+  <h3 class="subheading">Issues closed by this promotion</h3>
+  {% if pr.closing_issues %}
+  <ul class="plain-list promotion-issue-states">
+    {% for number in pr.closing_issues %}
+    {% set label = pr.issue_state_label(number) %}
+    <li><span class="issue-number">#{{ number }}</span> {{ pr.issue_title(number) }} {% if label %}{{ ui.badge(label[0], label[1]) }}{% else %}<span class="muted small">State not read yet</span>{% endif %}
+      {% if label and label[0] == "Still open" and pr.state == "merged" %}· {{ ui.external_link("https://github.com/%s/issues/%d"|format(project.repository, number), "Close it on GitHub") }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% elif pr.result == "existing" %}
+  <p class="muted small">Not known: this pull request was found on GitHub, not opened by the Factory.</p>
+  {% else %}
+  <p class="muted small">None ticked.</p>
+  {% endif %}
+  {% if pr.keyword_issues %}
+  <p class="small">Commit messages also close {% for number in pr.keyword_issues %}<span class="issue-number">#{{ number }}</span>{{ ", " if not loop.last }}{% endfor %}.</p>
+  {% endif %}
+
+  <h3 class="subheading">Checks on GitHub</h3>
+  {% if pr.check_runs %}
+  <ul class="plain-list check-run-list">
+    {% for check in pr.check_runs %}
+    <li><code>{{ check.name }}</code> {{ ui.badge(check.label[0], check.label[1]) }}{% if check.url %} · {{ ui.external_link(check.url, "Details") }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% elif pr.status_checked_at %}
+  <p class="muted small">No check runs reported for the head commit yet.</p>
+  {% else %}
+  <p class="muted small">Not read yet.</p>
+  {% endif %}
+  <form method="post" action="{{ url_for('projects.promotion_refresh', slug=project.slug, run_id=pr.run_id) }}" class="card-actions" data-disable-on-submit>
+    {{ ui.csrf_field() }}
+    <button class="btn btn-secondary" type="submit" data-busy-text="Reading from GitHub…">{{ ui.icon("refresh") }}<span>Refresh status</span></button>
+    <span class="muted small">{% if pr.status_checked_at %}Last read {{ pr.status_checked_at|utc }}. {% endif %}Reads the pull request, its checks, the ticked Issues and, after a merge, whether {{ pr.dev_branch }} still exists (read-only).</span>
+  </form>
+  {% if pr.warnings %}
+  <ul class="plain-list small">{% for item in pr.warnings %}<li>{{ item }}</li>{% endfor %}</ul>
+  {% endif %}
+</div>
+{%- endmacro %}

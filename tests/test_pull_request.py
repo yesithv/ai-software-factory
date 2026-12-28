@@ -145,9 +145,15 @@ def read_bot_user(api, slug: str, *, token: str | None = None) -> int:
         return reader.get_bot_user_id(slug)
 
 
+def project_branches(repository: str) -> tuple[str, str] | None:
+    """The test registry's branches (octo/demo: dev → main), as the container wires them from the database."""
+    return {"octo/demo": ("dev", "main"), "octo/second": ("develop", "main")}.get(repository.lower())
+
+
 def make_writer(key: Path | None, api, *, owner_token: str | None = None, **kwargs) -> GitHubAppWriter:
     return GitHubAppWriter(client_id=CLIENT_ID, private_key_path=key, transport=httpx.MockTransport(api),
-                           get_bot_user_id=partial(read_bot_user, api, token=owner_token), **kwargs)
+                           get_bot_user_id=partial(read_bot_user, api, token=owner_token),
+                           project_branches=kwargs.pop("project_branches", project_branches), **kwargs)
 
 
 @pytest.fixture

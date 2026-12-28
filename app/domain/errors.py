@@ -134,6 +134,17 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
         "Read the message above. If the branch was already pushed, open the pull request on GitHub yourself, or "
         "delete the branch on GitHub and try again. The Factory never pushes with --force.",
     ),
+    "PROMOTION_REFUSED": ErrorInfo(
+        "The promotion cannot be opened",
+        "Nothing was written to GitHub. Fix the reason shown above, then prepare the promotion again from the "
+        "project page.",
+    ),
+    "PROMOTION_FAILED": ErrorInfo(
+        "The promotion pull request could not be opened",
+        "Read the message above. Check Settings → Pull request readiness (the App needs Pull requests: Read and "
+        "write), then prepare the promotion again. If a pull request from the development branch to the stable "
+        "branch already exists on GitHub, Prepare promotion records it instead of opening another one.",
+    ),
     "GITHUB_APP_AUTH_FAILED": ErrorInfo(
         "GitHub rejected the App credentials",
         "Check FACTORY_GITHUB_APP_CLIENT_ID and that FACTORY_GITHUB_APP_PRIVATE_KEY_PATH points to a current private "

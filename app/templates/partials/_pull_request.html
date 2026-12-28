@@ -13,7 +13,7 @@
     <p><strong>Merged into {{ pr.base_branch }}.</strong>
       {% if project and project.dev_site_url %}{{ ui.external_link(project.dev_site_url, "Open the dev site") }} · {% endif %}
       {% if project %}{{ ui.external_link(project.actions_url, "GitHub Actions") }}{% endif %}
-      <span class="small">The Issue stays open: close it after promotion to the stable branch.</span></p>
+      <span class="small">The Issue stays open until the promotion to {% if project %}{{ project.stable_branch }}{% else %}the stable branch{% endif %} closes it{% if project %} (<a href="{{ url_for('projects.detail', slug=project.slug, _anchor='promotion') }}">Promotion to {{ project.stable_branch }}</a>){% endif %}.</span></p>
   </div>
   {% endif %}
   <dl class="meta-list">

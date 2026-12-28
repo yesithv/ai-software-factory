@@ -24,6 +24,7 @@ from app.schemas.approval import IssueComment
 from app.schemas.evidence import GitHubItem, SearchResult, TimelineLinks
 from app.schemas.issue import GitHubStatus, IssueListResult, IssueSnapshot, RateLimitInfo
 from app.schemas.project_status import ProjectBoard, ProjectFieldInfo, ProjectInfo, ProjectItemStatus, TokenInfo
+from app.schemas.promotion import CompareResult
 from app.schemas.pull_request import CheckRun, PullRequestInfo
 from app.services.development import process as process_module
 from app.services.development.process import ProcessResult
@@ -92,7 +93,7 @@ class FakeGitHubReader:
 
     # Every call name recorded in `calls`; all of them are reads.
     READ_CALLS = frozenset({"get", "list", "status", "search", "timeline", "commit_pulls", "item", "token_info",
-                            "comments", "bot_user", "pulls", "pull", "branch", "check_runs"})
+                            "comments", "bot_user", "pulls", "pull", "branch", "check_runs", "branch_sha", "compare"})
 
     provider_name = "fake-github"
 
@@ -116,6 +117,9 @@ class FakeGitHubReader:
         self.pulls_by_number: dict[int, PullRequestInfo] = {}
         self.remote_branches: set[str] = set()
         self.check_runs_by_sha: dict[str, list[CheckRun]] = {}
+        # Promotions (Slice 10): branch head SHAs and comparisons keyed by "base...head".
+        self.branch_shas: dict[str, str] = {}
+        self.compares: dict[str, CompareResult] = {}
         self.token = (TokenInfo(configured=True, kind="classic", scopes=["read:project"], login="octocat")
                       if auth_mode == "token" else TokenInfo(configured=False))
 
@@ -208,9 +212,12 @@ class FakeGitHubReader:
             raise self.comments_error
         return list(self.comments.get(number, []))
 
-    def find_pull_requests(self, repository: str, head_owner: str, branch: str) -> list[PullRequestInfo]:
+    def find_pull_requests(self, repository: str, head_owner: str, branch: str, *, base: str | None = None,
+                           state: str = "all") -> list[PullRequestInfo]:
         self.calls.append(("pulls", repository, f"{head_owner}:{branch}"))
-        return list(self.pull_requests.get(f"{head_owner}:{branch}", []))
+        found = self.pull_requests.get(f"{head_owner}:{branch}", [])
+        return [pull for pull in found if (base is None or pull.base_ref == base)
+                and (state == "all" or (pull.state == "open") == (state == "open"))]
 
     def get_pull_request(self, repository: str, number: int) -> PullRequestInfo:
         self.calls.append(("pull", repository, number))
@@ -220,11 +227,24 @@ class FakeGitHubReader:
 
     def branch_exists(self, repository: str, branch: str) -> bool:
         self.calls.append(("branch", repository, branch))
-        return branch in self.remote_branches
+        return branch in self.remote_branches or branch in self.branch_shas
 
     def check_runs(self, repository: str, sha: str) -> list[CheckRun]:
         self.calls.append(("check_runs", repository, sha))
         return list(self.check_runs_by_sha.get(sha, []))
+
+    def branch_sha(self, repository: str, branch: str) -> str | None:
+        self.calls.append(("branch_sha", repository, branch))
+        return self.branch_shas.get(branch)
+
+    def compare(self, repository: str, base: str, head: str) -> CompareResult:
+        self.calls.append(("compare", repository, f"{base}...{head}"))
+        if self.error:
+            raise self.error
+        key = f"{base}...{head}"
+        if key not in self.compares:
+            raise GitHubError(f"GitHub could not find the comparison {key}.", code="GITHUB_NOT_FOUND")
+        return self.compares[key]
 
 
 def make_comment(comment_id: int, body: str, *, login: str | None = "yesithv", user_type: str | None = "User",

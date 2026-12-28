@@ -18,7 +18,7 @@ from ..config import HARD_MAX_BATCH_SIZE, ConfigError
 from ..schemas.project import ProjectConfig
 
 FORM_FIELDS = ("name", "slug", "repository", "dev_branch", "stable_branch", "stack", "description",
-               "github_project_url", "dev_site_url", "max_batch_size")
+               "github_project_url", "dev_site_url", "stable_site_url", "max_batch_size")
 # GitHub Project single-select field names (edited in Settings).
 BOARD_FIELDS = ("project_status_field", "project_approval_type_field", "project_approval_decision_field")
 

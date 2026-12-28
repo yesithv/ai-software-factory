@@ -10,6 +10,8 @@
   guards and the SHA-256 of the resulting diff.
 - pull_requests: the branch and pull request a `pull_request` run published for one development run (Slice 9), with
   the last status read from GitHub. At most one pull request is recorded per development run.
+- promotions: the pull request from the development branch to the stable branch a `promotion` run opened or recorded
+  (Slice 10), the Issues it closes and the last status read from GitHub.
 - evidence_checks / evidence_candidates: immutable Evidence Check records (a re-run inserts a new record);
   SQLite triggers reject any UPDATE or DELETE.
 - approval_decisions: append-only log of the approval commands the Factory verified in Issue comments (Slice 7).
@@ -77,6 +79,8 @@ class ProjectRow(Base):
                                                                  server_default="Approval Decision")
     # Slice 9 (schema v6): the dev site shown after a pull request is merged into the development branch.
     dev_site_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # Slice 10 (schema v7): the production site shown after a promotion is merged into the stable branch.
+    stable_site_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
@@ -252,6 +256,43 @@ class PullRequestRow(Base):
         Index("ux_pull_requests_one_per_development", "development_run_id", unique=True,
               sqlite_where=text("number IS NOT NULL")),
     )
+
+
+class PromotionRow(Base):
+    """A `promotion` run (1:1 with runs, Slice 10): the pull request from the development branch to the stable
+    branch opened with the GitHub App (or found on GitHub and recorded), the Issues it closes and its last status."""
+
+    __tablename__ = "promotions"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id"), primary_key=True)
+    dev_branch: Mapped[str] = mapped_column(String(100))
+    stable_branch: Mapped[str] = mapped_column(String(100))
+    # The development branch's head SHA shown in the preview and confirmed when the pull request was opened.
+    head_sha: Mapped[str] = mapped_column(String(64))
+    ahead_by: Mapped[int] = mapped_column(Integer, default=0)
+    behind_by: Mapped[int] = mapped_column(Integer, default=0)
+    title: Mapped[str] = mapped_column(Text)
+    closing_issues: Mapped[list] = mapped_column(JSON, default=list)      # ticked by the owner: `Closes #N`
+    keyword_issues: Mapped[list] = mapped_column(JSON, default=list)      # closed by commit message keywords
+    referenced_issues: Mapped[list] = mapped_column(JSON, default=list)   # not ticked: `Refs #N`
+    issue_titles: Mapped[dict] = mapped_column(JSON, default=dict)
+    issue_states: Mapped[dict] = mapped_column(JSON, default=dict)        # read on Refresh status
+    bot_login: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # "opened" (by this run), "existing" (found on GitHub and recorded), "failed".
+    result: Mapped[str] = mapped_column(String(20), default="pending")
+    number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    state: Mapped[str | None] = mapped_column(String(20), nullable=True)  # open / closed / merged
+    merged_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    pr_head_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    check_runs: Mapped[list] = mapped_column(JSON, default=list)
+    dev_branch_exists: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    status_checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    warnings: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (Index("ix_promotions_number", "number"),)
 
 
 class EvidenceCheckRow(Base):

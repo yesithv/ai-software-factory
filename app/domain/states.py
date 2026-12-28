@@ -59,8 +59,11 @@ KIND_EVIDENCE = "evidence_check"
 KIND_DEVELOPMENT = "development"
 # Slice 9: pushing a development run's change as a branch and opening one pull request with the GitHub App.
 KIND_PULL_REQUEST = "pull_request"
+# Slice 10: opening one pull request from the development branch to the stable branch (not tied to one Issue; its
+# runs use Issue number 0).
+KIND_PROMOTION = "promotion"
 KIND_LABELS = {KIND_ANALYSIS: "Issue analysis", KIND_EVIDENCE: "Evidence check", KIND_DEVELOPMENT: "Development",
-               KIND_PULL_REQUEST: "Pull request"}
+               KIND_PULL_REQUEST: "Pull request", KIND_PROMOTION: "Promotion"}
 
 
 class InvalidTransition(RuntimeError):

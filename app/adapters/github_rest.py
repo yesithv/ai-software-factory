@@ -20,6 +20,7 @@ from ..schemas.evidence import GitHubItem, SearchResult, TimelineLinks
 from ..schemas.issue import GitHubStatus, IssueListResult, IssueSnapshot, RateLimitInfo, RepositoryInfo
 from ..schemas.project import validate_repository
 from ..schemas.project_status import TokenInfo, token_kind
+from ..schemas.promotion import CompareCommit, CompareResult
 from ..schemas.pull_request import CheckRun, PullRequestInfo
 from .tls import build_ssl_context, is_certificate_error
 
@@ -30,7 +31,7 @@ READ_ONLY_METHODS = frozenset({"GET", "HEAD"})
 GITHUB_ACCEPT = "application/vnd.github+json"
 GITHUB_API_VERSION = "2022-11-28"
 MAX_ISSUE_NUMBER = 2**31 - 1
-USER_AGENT = "ai-software-factory/0.3 (read-only)"
+USER_AGENT = "ai-software-factory/0.4 (read-only)"
 # Search pacing defaults (GitHub allows 10 search requests/minute anonymously and 30 with a token).
 SEARCH_PER_MINUTE_ANONYMOUS = 8
 SEARCH_PER_MINUTE_TOKEN = 25
@@ -186,6 +187,25 @@ def pull_request_info(repository: str, raw: dict[str, Any]) -> PullRequestInfo:
     except (KeyError, TypeError, ValueError) as exc:
         raise GitHubError("GitHub returned a pull request in an unexpected format.",
                           code="GITHUB_UNAVAILABLE") from exc
+
+
+def compare_result(base: str, head: str, raw: dict[str, Any]) -> CompareResult:
+    """A compare response (GET /repos/{owner}/{repo}/compare/{base}...{head}) as CompareResult."""
+    try:
+        commits = []
+        for item in raw.get("commits") or []:
+            if not isinstance(item, dict):
+                continue
+            commit = item.get("commit") or {}
+            author = (item.get("author") or {}).get("login") or (commit.get("author") or {}).get("name")
+            commits.append(CompareCommit(sha=str(item["sha"]), message=str(commit.get("message") or ""),
+                                         author=str(author) if author else None))
+        return CompareResult(base=base, head=head, status=str(raw.get("status") or "unknown"),
+                             ahead_by=int(raw.get("ahead_by") or 0), behind_by=int(raw.get("behind_by") or 0),
+                             total_commits=int(raw.get("total_commits") or len(commits)), commits=commits,
+                             url=raw.get("html_url") or None)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise GitHubError("GitHub returned a comparison in an unexpected format.", code="GITHUB_UNAVAILABLE") from exc
 
 
 def comment_from_raw(raw: dict[str, Any]) -> IssueComment:
@@ -498,11 +518,16 @@ class GitHubRestReader:
             raise GitHubError(f"GitHub did not return a valid bot user ID (GET {path}, HTTP {response.status_code}).")
         return user_id
 
-    def find_pull_requests(self, repository: str, head_owner: str, branch: str) -> list[PullRequestInfo]:
-        """Pull requests in any state whose head is `<head_owner>:<branch>`."""
+    def find_pull_requests(self, repository: str, head_owner: str, branch: str, *, base: str | None = None,
+                           state: str = "all") -> list[PullRequestInfo]:
+        """Pull requests whose head is `<head_owner>:<branch>` (optionally only to `base`), in `state`."""
         repository = self._validate_repository(repository)
-        response = self._get(f"/repos/{repository}/pulls", repository=repository,
-                             params={"head": f"{head_owner}:{branch}", "state": "all", "per_page": 30})
+        if state not in {"open", "closed", "all"}:
+            raise GitHubError(f"Invalid pull request state: {state!r}.", code="INVALID_INPUT")
+        params: dict[str, Any] = {"head": f"{head_owner}:{branch}", "state": state, "per_page": 30}
+        if base is not None:
+            params["base"] = self._validate_ref(base)
+        response = self._get(f"/repos/{repository}/pulls", repository=repository, params=params)
         return [pull_request_info(repository, raw) for raw in self._json(response, list) if isinstance(raw, dict)]
 
     def get_pull_request(self, repository: str, number: int) -> PullRequestInfo:
@@ -538,8 +563,39 @@ class GitHubRestReader:
                          conclusion=raw.get("conclusion") or None, url=raw.get("html_url") or None)
                 for raw in runs if isinstance(raw, dict)]
 
+    # ------------------------------------------------------------------ promotions (read-only, Slice 10)
+
+    def branch_sha(self, repository: str, branch: str) -> str | None:
+        """The commit a branch points to on GitHub, or None when the branch does not exist (404)."""
+        repository = self._validate_repository(repository)
+        branch = self._validate_ref(branch)
+        try:
+            response = self._get(f"/repos/{repository}/git/ref/heads/{branch}", repository=repository)
+        except GitHubError as exc:
+            if exc.code == "GITHUB_NOT_FOUND":
+                return None
+            raise
+        sha = (self._json(response, dict).get("object") or {}).get("sha")
+        if not isinstance(sha, str) or not COMMIT_SHA_RE.match(sha):
+            raise GitHubError(f"GitHub returned an unexpected reference for the branch {branch}.",
+                              code="GITHUB_UNAVAILABLE")
+        return sha
+
+    def compare(self, repository: str, base: str, head: str) -> CompareResult:
+        """What `head` has that `base` does not (and the reverse count), with up to 250 commits, oldest first."""
+        repository = self._validate_repository(repository)
+        base, head = self._validate_ref(base), self._validate_ref(head)
+        response = self._get(f"/repos/{repository}/compare/{base}...{head}", repository=repository)
+        return compare_result(base, head, self._json(response, dict))
+
     # ------------------------------------------------------------------ internals
 
+    @staticmethod
+    def _validate_ref(ref: str) -> str:
+        """A branch name or commit SHA that is safe to put into a URL path."""
+        if not BRANCH_NAME_RE.match(ref or "") or ".." in ref:
+            raise GitHubError(f"Invalid branch name or commit: {ref!r}.", code="INVALID_INPUT")
+        return ref
     @staticmethod
     def _validate_number(number: int) -> None:
         if not isinstance(number, int) or not 1 <= number <= MAX_ISSUE_NUMBER:

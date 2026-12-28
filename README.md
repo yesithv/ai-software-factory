@@ -11,11 +11,12 @@ verifies it without writing anything to GitHub. **Slice 8** adds **approved deve
 implements an approved proposal in an isolated worktree on this PC, and the Factory runs the project checks
 itself. **Slice 9** closes the MVP (**v0.3.0**): after your confirmation, the Factory commits that change as a
 **GitHub App bot**, pushes one `factory/*` branch and opens a **pull request to `dev`**. You review and merge it on
-GitHub; the Factory never merges:
+GitHub; the Factory never merges. **Slice 10** (**v0.4.0**) adds the **promotion**: from the project page, the bot
+opens one pull request from `dev` to `main` that closes the Issues you tick when you merge it:
 
 ```
-GitHub Issue → AI analysis + Evidence Check → Human approval → Automated development → PR to dev → Human merge → Deployment
-   (v0.1)        (v0.1)       (Slice 6)         (Slice 7)          (Slice 8, local)      (Slice 9)    (on GitHub)  (GitHub Actions)
+GitHub Issue → AI analysis + Evidence Check → Human approval → Automated development → PR to dev → Human merge → Promotion PR dev → main → Human merge → Deployment
+   (v0.1)        (v0.1)       (Slice 6)         (Slice 7)          (Slice 8, local)      (Slice 9)    (on GitHub)       (Slice 10)            (on GitHub)  (GitHub Actions)
 ```
 
 The Factory is a standalone application. **Run For Win** (`yesithv/lego-custom-character`) is only the first
@@ -26,10 +27,11 @@ Nothing in the code depends on a specific project.
 
 | Does | Does not (by design) |
 |---|---|
-| Lists real open Issues of the selected repository (GitHub REST, read-only) | Write to GitHub outside the confirmed pull request: no comments, labels, closures, Project field updates, merges or reviews |
+| Lists real open Issues of the selected repository (GitHub REST, read-only) | Write to GitHub outside the confirmed pull requests: no comments, labels, closures, Project field updates, merges or reviews |
 | Analyzes one Issue or a bounded batch with Ollama `llama3.2:latest` in the background | Merge, approve, close the Issue or touch `dev`/`main` directly; never push with `--force` |
 | **Approved development**: runs GitHub Copilot CLI for an Approved proposal in an isolated worktree, then runs the project checks itself | Run the coding agent in the Factory's own folder, with the Factory's token, or without a verified approval |
 | **Pull requests**: after your confirmation, commits the stored diff as a GitHub App bot, pushes one `factory/*` branch and opens a pull request to `dev` (`Refs #N`) | Use your personal credentials to write, or let the coding agent commit or push |
+| **Promotion**: after your confirmation, the bot opens one pull request from `dev` to `main` with `Closes #N` for the Issues you ticked | Close Issues through the API: GitHub closes them when *you* merge into `main` |
 | Separates the **original Issue (confirmed)** from **AI proposals (unconfirmed)** | Treat AI output as confirmed requirements |
 | Verifies every quoted piece of evidence against the original text | Infer approvals: a proposal stays **Pending approval** until your own `/approve` comment is verified |
 | **Approval Gate**: verifies your `/approve`, `/changes` or `/reject` comment for one exact proposal hash (read-only) | Approve, comment, label or close anything itself; it only reads your comments |
@@ -184,8 +186,8 @@ identity, after you confirm them in the UI. The coding agent never commits or pu
      If the push succeeded but no pull request opened, delete the remote branch on GitHub before retrying.
 4. The run page and the Issue page show the **pull request card**: number and link, state, head SHA, the check runs
    of the head commit and **Refresh status** (GET only). After you merge on GitHub it shows **Merged into dev**
-   with the project's **Dev site URL** and the repository's Actions page. The Issue stays open; close it after the
-   promotion to `main`.
+   with the project's **Dev site URL** and the repository's Actions page. The Issue stays open; the promotion to
+   `main` closes it (see below).
 
 The description has the summary and acceptance criteria (from the approved proposal and the Issue's *Acceptance
 criteria* list), changed files, the checks the Factory ran with durations, the agent's assumptions (escaped,
@@ -206,6 +208,45 @@ on all repositories, and fails unless Contents and Pull requests are *write* (ot
 check uses the App JWT (RS256, 9 minutes) for `/app` and the repository's installation endpoint, and the
 read-only REST adapter (owner token or anonymous) for `/users/{slug}[bot]`. It never mints an installation
 token. A failed HTTP request shows its endpoint path and status. The key is read only to sign.
+
+### Promote dev to main (Slice 10)
+
+After one or more Factory pull requests are merged into `dev` and the dev site looks right, promote `dev` to `main`
+(production) from the Factory. The bot opens the promotion pull request because `main` requires an approving review
+by the code owner, and GitHub never lets you approve your own pull request.
+
+1. Open **Projects → <project>** (for example **Run For Win**). The **Promotion to main** card shows how many
+   commits `dev` is ahead of `main` (GET compare), how many it is behind (information only: usually the merge
+   commits of earlier promotions; the Factory never updates `dev` from `main`) and the latest promotion pull
+   request. **Prepare promotion** is disabled with the reason when `dev` has nothing to promote, pull request
+   readiness failed (or the App is not configured), a development, pull request or promotion run of the project is
+   in progress, or a promotion pull request is still open.
+2. **Prepare promotion** (GitHub is only read) checks pull request readiness, that no pull request from `dev` to
+   `main` is open (one found is recorded and shown instead), reads the head SHA of `dev` and the commits, and shows:
+   - the single write: *Open a pull request from `dev` to `main`*;
+   - the `dev` head SHA (12 characters), ahead and behind;
+   - the commits (short SHA, first line, author; at most 100, then "and N more");
+   - **Issues to close**: open Issues whose Factory pull request was recorded as merged into `dev` (ticked) and
+     Issues referenced as `(#N)` or `Refs #N` in the commits (not ticked); each is checked with a GET (an open
+     Issue, not a pull request; at most 20);
+   - **Issues that will close anyway**: commit messages with closing keywords (`Fixes #N`, `closes: #N`, …). GitHub
+     closes them on the merge into `main` whatever you tick;
+   - the title `Promote dev to main (YYYY-MM-DD)` and the description: `Closes #N` only for ticked Issues, `Refs #N`
+     for the others, the commits, how to merge and "Opened by AI Software Factory. Requires human review; the
+     Factory never merges." (at most 60,000 characters; the commit list is shortened first).
+   After changing the ticks, **Update preview** renders the description again.
+3. **Open promotion pull request** checks everything again (one lock per project; a second click returns the same
+   pull request) and refuses with "dev moved since the preview. Prepare the promotion again." if `dev` has a new
+   head commit. It mints an installation token with **Pull requests: write only** and sends one
+   `POST /repos/{owner}/{repo}/pulls` with head `dev` and base `main`.
+4. On GitHub, review and approve the pull request as code owner and **merge it with Create a merge commit**.
+   Squash or rebase would copy dev's commits onto main with new SHAs and make the next promotion conflict. Because
+   `main` is the default branch, the merge closes the ticked Issues.
+5. **Check that `dev` still exists after the merge.** Back on the project page, **Refresh status** (GET only) shows
+   the state, the checks of the head commit, *Merged into main* with links to the **Production site URL** and the
+   Actions page, and for each ticked Issue *Closed* or *Still open* (with "Close it on GitHub"). After a merge it
+   also reads the `dev` branch: if GitHub reports it deleted (for example by a branch-deletion workflow), a red
+   warning asks you to open the pull request on GitHub and click **Restore branch**.
 
 ## Requirements (Windows)
 
@@ -313,7 +354,8 @@ and press `F5` with the **AI Software Factory** launch configuration.
 
 Approvals happen in GitHub: comment `/approve <hash>` on the Issue yourself, then click **Check approvals**.
 Then click **Start Approved Development** on the Issue page to let the coding agent implement it locally, review
-the run and click **Open pull request**. Review, approve and merge the pull request on GitHub yourself.
+the run and click **Open pull request**. Review, approve and merge the pull request on GitHub yourself. When `dev`
+is ready for production, open the project page (**Projects → <project>**) and use **Promotion to main**.
 
 ## Configuration
 
@@ -359,21 +401,23 @@ All settings are environment variables, read from `.env` at start-up (real envir
 | `FACTORY_PR_TIMEOUT_SECONDS` | `180` | Limit for the whole commit + push + pull request operation (30-1800) |
 | `FACTORY_QUEUE_CAPACITY` | `50` | Maximum queued runs |
 
-Projects (repository, branches, stack, description, GitHub Project URL, dev site URL, max batch size up to 20) are
-managed on the **Projects** page; the GitHub Project field names are edited in **Settings**. Both are stored in
-SQLite.
+Projects (repository, branches, stack, description, GitHub Project URL, dev site URL, production site URL, max
+batch size up to 20) are managed on the **Projects** page; the GitHub Project field names are edited in
+**Settings**. Both are stored in SQLite.
 
 New dependencies in v0.3: `PyJWT` (>= 2.10, signs the App JWT) and `cryptography` (>= 44, RS256). Run
 `.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt` after updating.
 
 ## Upgrading from v0.1 (database migration)
 
-The first start of this version migrates `instance\factory.db` to the latest schema version (6):
+The first start of this version migrates `instance\factory.db` to the latest schema version (7):
 version 1 → 2 adds the Evidence Check tables (Slice 6), 2 → 3 adds the append-only `approval_decisions` table
 (Slice 7), 3 → 4 adds the `development_runs` table and rebuilds the "one active run" indexes so they also
 cover the development states (Slice 8), 4 → 5 adds the feedback-round columns (`parent_run_id`, `feedback`,
-`feedback_round`) to `development_runs`, and 5 → 6 adds the `pull_requests` table and the projects'
-`dev_site_url` column (set to `https://yesithv.github.io/lego-custom-character/dev/` for Run For Win) (Slice 9).
+`feedback_round`) to `development_runs`, 5 → 6 adds the `pull_requests` table and the projects'
+`dev_site_url` column (set to `https://yesithv.github.io/lego-custom-character/dev/` for Run For Win) (Slice 9), and
+6 → 7 adds the `promotions` table and the projects' `stable_site_url` column (set to
+`https://yesithv.github.io/lego-custom-character/` for Run For Win) (Slice 10).
 
 - Before changing anything, the Factory copies the database with SQLite's online backup API to
   `instance\backups\factory.v<old version>.<UTC timestamp>.db`. Backups are never deleted automatically.
@@ -512,8 +556,8 @@ A modular monolith with ports and adapters. Providers are interchangeable behind
 
 ```
 app/
-  ports/        Interfaces: GitHubReader (+ EvidenceReader, ApprovalReader, PullRequestReader), GitHubWriter,
-                LLMProvider, CodingAgentRunner
+  ports/        Interfaces: GitHubReader (+ EvidenceReader, ApprovalReader, PullRequestReader, PromotionReader),
+                GitHubWriter, LLMProvider, CodingAgentRunner
   adapters/     github_rest.py (read-only REST, search pacing), github_graphql.py (allowlisted read-only
                 GraphQL), github_app.py (the only writer: App JWT, installation token, pull request; HTTP
                 allowlist), ollama.py (local LLM), tls.py (Windows certificate store)
@@ -533,8 +577,12 @@ app/
                 content (title, description, commit message; no closing keywords), readiness (App, key file,
                 installation, permissions), service (preconditions, preview, publish with one lock per run,
                 status refresh)
+  services/promotion/
+                content (closing keywords and references in commits, title and description), service (card,
+                preconditions, preview, open with one lock per project, status refresh)
   db/           SQLAlchemy 2 + SQLite repositories: projects, issue snapshots, proposals, runs, Evidence Checks,
-                approval decisions, development runs, pull requests; migrations.py (schema versions and backups)
+                approval decisions, development runs, pull requests, promotions; migrations.py (schema versions and
+                backups)
   domain/       run states and transitions, typed errors with user guidance
   routes/       Flask blueprints: dashboard, projects, issues, executions, settings, JSON polling API
   templates/    Jinja templates (English only), static/ CSS and JS (no inline scripts, strict CSP)
@@ -566,6 +614,7 @@ Key design points:
 |---|---|
 | v0.2 human approval gate | Implemented read-only in Slice 7 (`ApprovalService`, `approval_decisions`). Publishing proposal comments and updating Project fields would use the `GitHubWriter` port and the App's bot identity, with new allowlist entries (`docs/TECH_DEBT.md` TD-09, TD-10) |
 | v0.3 automated development and pull requests | Implemented in Slices 8 and 9 (`DevelopmentService`, `PullRequestService`, `GitHubAppWriter`, `development_runs`, `pull_requests`) |
+| v0.4 promotion to the stable branch | Implemented in Slice 10 (`PromotionService`, `promotions`, the writer's head/base allowlist) |
 | Other LLM providers | Implement `LLMProvider` (`complete_json`, `check_health`) and wire it in `app/container.py` |
 | Other code hosts / GitHub CLI | Implement `GitHubReader` (including the evidence methods) and wire it in `app/container.py` |
 | Better duplicate retrieval | Add a source in `EvidenceRetriever` (for example local embeddings); ranking, assessment and validation stay unchanged |
@@ -614,7 +663,10 @@ Logs: the console, plus JSON lines in `instance\logs\factory.log` (rotated). Tok
     mutation, and its transport hook only allows `POST /graphql` with an allowlisted body.
 - GitHub writes go only through the GitHub App writer, after the owner's confirm click. Its HTTP hook allows exactly
   the discovery GETs, `POST /app/installations/{id}/access_tokens` and `POST /repos/{owner}/{repo}/pulls`; anything
-  else (merges, reviews, comments, labels, Projects, PATCH, PUT, DELETE) raises before it is sent. The only git
+  else (merges, reviews, comments, labels, Projects, PATCH, PUT, DELETE) raises before it is sent. The hook also
+  reads the JSON body: a token request may name only the project's repository and at most Contents and Pull
+  requests, and a pull request must go from `factory/issue-<n>-<hash8>` to the project's development branch or from
+  the development branch to its stable branch (the promotion, whose token has Pull requests: write only). The only git
   write is `git push --no-verify <repo URL> HEAD:refs/heads/factory/issue-<n>-<hash8>` (never `--force`, never
   another ref). The private key is read only to sign the JWT; JWTs and installation tokens stay in memory for one
   operation, are passed to git only through environment variables, and are redacted (`ghs_`, `Bearer`, `basic`,
@@ -665,6 +717,10 @@ Logs: the console, plus JSON lines in `instance\logs\factory.log` (rotated). Tok
   by hand. Proposal comments, Project updates, merges and deployments are intentionally not done by the Factory.
   Approval checks and pull requests run inside the web request (one Issue, at most 20 Issues within about a
   minute for the approval batch, `FACTORY_PR_TIMEOUT_SECONDS` for a pull request).
+- Promotions: the Factory never updates `dev` from `main` (behind > 0 is only shown), shows links instead of a
+  production deployment status, and only checks after a merge whether `dev` still exists. GitHub closes the ticked
+  Issues because `main` is the default branch; GitHub lists at most 250 commits of a comparison, so keywords and
+  references in later commits are not read (a warning says so).
 
 ## Roadmap
 
@@ -672,5 +728,7 @@ Logs: the console, plus JSON lines in `instance\logs\factory.log` (rotated). Tok
    exact proposal version) (Slice 7)~~.
 2. ~~**v0.3 (MVP)**: approved development with GitHub Copilot CLI in an isolated worktree (Slice 8) and the pull
    request to `dev` with a GitHub App bot identity (Slice 9)~~.
-3. Persistent queue, better duplicate retrieval, prompt versions measured with the regression harness, signed
+3. ~~**v0.4**: the promotion pull request from `dev` to `main`, opened by the bot, closing the ticked Issues on the
+   owner's merge (Slice 10)~~.
+4. Persistent queue, better duplicate retrieval, prompt versions measured with the regression harness, signed
    commits, webhooks for pull request status, and additional LLM providers.

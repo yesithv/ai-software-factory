@@ -56,6 +56,8 @@ class ProjectConfig(BaseModel):
     github_project_url: str | None = None
     # Shown after a pull request is merged into the development branch, for example a GitHub Pages /dev/ site.
     dev_site_url: str | None = None
+    # Shown after a promotion is merged into the stable branch (the production site).
+    stable_site_url: str | None = None
     max_batch_size: int = Field(default=5, ge=1, le=HARD_MAX_BATCH_SIZE)
     # Single-select fields read from the GitHub Project (owner and number come from github_project_url).
     project_status_field: str = Field(default=DEFAULT_STATUS_FIELD, min_length=1, max_length=100)
@@ -105,14 +107,15 @@ class ProjectConfig(BaseModel):
             raise ValueError("Enter an https://github.com/... URL for the GitHub Project, or leave it empty.")
         return value
 
-    @field_validator("dev_site_url")
+    @field_validator("dev_site_url", "stable_site_url")
     @classmethod
-    def _dev_site_url(cls, value: str | None) -> str | None:
+    def _site_url(cls, value: str | None, info) -> str | None:
         if value is None or value == "":
             return None
         parsed = urlparse(value)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or len(value) > 300:
-            raise ValueError("Enter an https:// URL of up to 300 characters for the dev site, or leave it empty.")
+            site = "dev" if info.field_name == "dev_site_url" else "production"
+            raise ValueError(f"Enter an https:// URL of up to 300 characters for the {site} site, or leave it empty.")
         return value
 
     @property
