@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..domain.errors import ErrorInfo, FactoryError, error_info
 from ..domain.states import (ACTIVE_STATES, IN_PROGRESS_STATES, KIND_ANALYSIS, KIND_DEVELOPMENT, KIND_EVIDENCE,
-                             KIND_LABELS, STATE_LABELS, RunState, ensure_transition)
+                             KIND_LABELS, KIND_PULL_REQUEST, STATE_LABELS, RunState, ensure_transition)
 from ..logging_setup import get_logger
 from .database import Database
 from .models import ProjectRow, RunRow, utcnow
@@ -84,6 +84,10 @@ class RunRecord:
     @property
     def is_development(self) -> bool:
         return self.kind == KIND_DEVELOPMENT
+
+    @property
+    def is_pull_request(self) -> bool:
+        return self.kind == KIND_PULL_REQUEST
 
     @property
     def is_active(self) -> bool:
@@ -186,7 +190,8 @@ class RunRepository:
                 session.flush()
                 return _record(row, session.get(ProjectRow, project_id))
         except IntegrityError as exc:
-            what = {KIND_ANALYSIS: "an analysis", KIND_EVIDENCE: "an Evidence Check"}.get(kind, "a development run")
+            what = {KIND_ANALYSIS: "an analysis", KIND_EVIDENCE: "an Evidence Check",
+                    KIND_PULL_REQUEST: "a pull request being opened"}.get(kind, "a development run")
             raise DuplicateRunError(
                 f"Issue #{issue_number} already has {what} in progress.", detail="active run exists"
             ) from exc
@@ -297,7 +302,8 @@ class RunRepository:
         order; development runs have their own one-slot queue and no position."""
         with self._db.session() as session:
             ids = session.scalars(
-                select(RunRow.id).where(RunRow.state == RunState.QUEUED.value, RunRow.kind != KIND_DEVELOPMENT)
+                select(RunRow.id).where(RunRow.state == RunState.QUEUED.value,
+                                        RunRow.kind.not_in([KIND_DEVELOPMENT, KIND_PULL_REQUEST]))
                 .order_by(RunRow.id)
             ).all()
         return {run_id: index for index, run_id in enumerate(ids, start=1)}

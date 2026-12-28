@@ -88,8 +88,8 @@ def assess_token(info: TokenInfo) -> TokenAccess:
     write = write_capable(info.scopes)
     warning = None
     if write:
-        warning = (f"This token has write-capable scopes ({', '.join(write)}). The Factory never writes to GitHub, "
-                   "but a classic token with only read:project is recommended.")
+        warning = (f"This token has write-capable scopes ({', '.join(write)}). The Factory never writes to GitHub "
+                   "with this token, but a classic token with only read:project is recommended.")
     if READ_PROJECT_SCOPES & set(info.scopes):
         return TokenAccess(info=info, can_read_projects=True, write_scopes=write, warning=warning,
                            message="The token can read GitHub Projects (read:project).")

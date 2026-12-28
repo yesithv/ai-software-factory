@@ -8,6 +8,7 @@ from typing import Callable
 import httpx
 from flask import current_app
 
+from .adapters.github_app import GitHubAppWriter
 from .adapters.github_graphql import GitHubGraphQLReader
 from .adapters.github_rest import GitHubRestReader
 from .adapters.ollama import OllamaProvider
@@ -19,9 +20,10 @@ from .db.development import SqlDevelopmentStore
 from .db.evidence import SqlEvidenceStore
 from .db.projects import SqlProjectRepository
 from .db.proposals import SqlProposalStore
+from .db.pull_requests import SqlPullRequestStore
 from .db.runs import RunRepository
 from .logging_setup import get_logger
-from .ports.github import GitHubReader
+from .ports.github import GitHubReader, GitHubWriter
 from .ports.llm import LLMProvider
 from .services.analysis_service import AnalysisService
 from .services.approval_service import ApprovalService
@@ -40,6 +42,8 @@ from .services.health_service import HealthService
 from .services.issue_service import IssueService
 from .services.project_service import load_projects_file
 from .services.project_status_service import ProjectReader, ProjectStatusService
+from .services.pull_request.readiness import PullRequestReadinessProbe
+from .services.pull_request.service import PullRequestService
 from .services.scheduler import AnalysisScheduler
 from .services.worker import AnalysisWorker
 
@@ -69,12 +73,18 @@ class Services:
     development_store: SqlDevelopmentStore
     development_worker: AnalysisWorker
     images: ImageDownloader
+    pull_requests: PullRequestService
+    pull_request_store: SqlPullRequestStore
+    github_writer: GitHubWriter
     graphql: ProjectReader | None = None
 
     def close(self) -> None:
         self.worker.stop()
         self.development_worker.stop()
         self.images.close()
+        close_writer = getattr(self.github_writer, "close", None)
+        if callable(close_writer):
+            close_writer()
         self.db.dispose()
         if isinstance(self.graphql, GitHubGraphQLReader):
             self.graphql.close()
@@ -90,6 +100,7 @@ def build_services(
     image_transport: httpx.BaseTransport | None = None,
     clone_url: Callable[[str], str] = github_clone_url,
     is_alive: Callable[[int | None], bool] = pid_alive,
+    github_writer: GitHubWriter | None = None,
 ) -> Services:
     github = github_reader or GitHubRestReader(
         token=settings.github_token,
@@ -140,6 +151,15 @@ def build_services(
         image_transport=image_transport, clone_url=clone_url, is_alive=is_alive)
     development.recover_interrupted()  # before the runs are marked interrupted, so live agent PIDs are reported
     execution.recover_interrupted()
+    writer = github_writer or GitHubAppWriter(
+        client_id=settings.github_app_client_id, private_key_path=settings.github_app_private_key_path,
+        api_url=settings.github_api_url, timeout_s=settings.github_timeout_s,
+        verify=build_ssl_context(settings.ca_bundle))
+    pull_request_store = SqlPullRequestStore(db)
+    pull_requests = PullRequestService(
+        settings=settings, runs=runs, store=pull_request_store, development=development,
+        development_store=development_store, github=github, writer=writer, workspace=development.workspace,
+        readiness=PullRequestReadinessProbe(writer, settings))
     worker = AnalysisWorker(execution.execute, capacity=settings.queue_capacity, autostart=settings.start_worker)
     development_worker = AnalysisWorker(development.execute, capacity=1, autostart=settings.start_worker,
                                         name="development")
@@ -169,6 +189,9 @@ def build_services(
         development_store=development_store,
         development_worker=development_worker,
         images=images,
+        pull_requests=pull_requests,
+        pull_request_store=pull_request_store,
+        github_writer=writer,
         graphql=graphql,
     )
 

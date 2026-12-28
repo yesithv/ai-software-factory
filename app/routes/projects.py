@@ -13,7 +13,8 @@ from ._helpers import ACTIVE_PROJECT_KEY, safe_next_url
 bp = Blueprint("projects", __name__, url_prefix="/projects")
 
 EMPTY_FORM = {"name": "", "slug": "", "repository": "", "dev_branch": "dev", "stable_branch": "main",
-              "stack": "generic", "description": "", "github_project_url": "", "max_batch_size": "5"}
+              "stack": "generic", "description": "", "github_project_url": "", "dev_site_url": "",
+              "max_batch_size": "5"}
 
 
 @bp.get("/")
@@ -80,7 +81,7 @@ def _validate(values: dict[str, str], *,
     # GitHub Project field names are edited in Settings, so keep the stored ones when the project form is saved.
     board_fields = {name: getattr(existing, name) for name in BOARD_FIELDS} if existing else {}
     data = {**board_fields, **values, "github_project_url": values["github_project_url"] or None,
-            "stack": values["stack"] or "generic"}
+            "dev_site_url": values.get("dev_site_url") or None, "stack": values["stack"] or "generic"}
     try:
         return ProjectConfig.model_validate(data), {}
     except ValidationError as exc:

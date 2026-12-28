@@ -1,0 +1,48 @@
+{# Pull request card (Slice 9): shown on the development run page and the Issue page. Refresh status only reads GitHub. #}
+{% import "partials/_ui.html" as ui with context %}
+
+{% macro pull_request_card(pr, project, next_url, heading_id="pull-request-heading") -%}
+<section class="card pull-request-card" aria-labelledby="{{ heading_id }}">
+  <div class="card-header">
+    <h2 id="{{ heading_id }}">Pull request #{{ pr.number }}</h2>
+    {{ ui.badge(pr.state_label[0], pr.state_label[1]) }}
+  </div>
+  {% if pr.state == "merged" %}
+  <div class="banner banner-success" role="status">
+    {{ ui.icon("check") }}
+    <p><strong>Merged into {{ pr.base_branch }}.</strong>
+      {% if project and project.dev_site_url %}{{ ui.external_link(project.dev_site_url, "Open the dev site") }} · {% endif %}
+      {% if project %}{{ ui.external_link(project.actions_url, "GitHub Actions") }}{% endif %}
+      <span class="small">The Issue stays open: close it after promotion to the stable branch.</span></p>
+  </div>
+  {% endif %}
+  <dl class="meta-list">
+    <div><dt>Pull request</dt><dd>{{ ui.external_link(pr.url, "#%d on GitHub"|format(pr.number)) }}</dd></div>
+    <div><dt>Branch</dt><dd><code>{{ pr.branch }}</code> → <code>{{ pr.base_branch }}</code></dd></div>
+    <div><dt>Head commit</dt><dd>{% if pr.head_sha %}<code class="hash" title="{{ pr.head_sha }}">{{ pr.head_sha[:12] }}</code>{% else %}<span class="muted">Unknown</span>{% endif %}</dd></div>
+    <div><dt>Opened by</dt><dd>{% if pr.result == "existing" %}Found on GitHub and recorded{% if pr.bot_login %} (author {{ pr.bot_login }}){% endif %}{% else %}{{ pr.bot_login or "the GitHub App" }} <span class="muted small">for the Factory</span>{% endif %}</dd></div>
+    <div><dt>Recorded</dt><dd>{{ pr.created_at|utc }}</dd></div>
+  </dl>
+  <h3 class="subheading">Checks on GitHub</h3>
+  {% if pr.check_runs %}
+  <ul class="plain-list check-run-list">
+    {% for check in pr.check_runs %}
+    <li><code>{{ check.name }}</code> {{ ui.badge(check.label[0], check.label[1]) }}{% if check.url %} · {{ ui.external_link(check.url, "Details") }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% elif pr.status_checked_at %}
+  <p class="muted small">No check runs reported for the head commit yet.</p>
+  {% else %}
+  <p class="muted small">Not read yet.</p>
+  {% endif %}
+  <form method="post" action="{{ url_for('runs.pull_request_refresh', pr_run_id=pr.run_id) }}" class="card-actions" data-disable-on-submit>
+    {{ ui.csrf_field() }}
+    <input type="hidden" name="next" value="{{ next_url }}">
+    <button class="btn btn-secondary" type="submit" data-busy-text="Reading from GitHub…">{{ ui.icon("refresh") }}<span>Refresh status</span></button>
+    <span class="muted small">{% if pr.status_checked_at %}Last read {{ pr.status_checked_at|utc }}. {% endif %}Reads the pull request and its checks from GitHub (read-only). The Factory never merges, approves or comments.</span>
+  </form>
+  {% if pr.warnings %}
+  <ul class="plain-list small">{% for item in pr.warnings %}<li>{{ item }}</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+{%- endmacro %}

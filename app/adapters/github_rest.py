@@ -19,13 +19,17 @@ from ..schemas.evidence import GitHubItem, SearchResult, TimelineLinks
 from ..schemas.issue import GitHubStatus, IssueListResult, IssueSnapshot, RateLimitInfo, RepositoryInfo
 from ..schemas.project import validate_repository
 from ..schemas.project_status import TokenInfo, token_kind
+from ..schemas.pull_request import CheckRun, PullRequestInfo
 from .tls import build_ssl_context, is_certificate_error
 
 log = get_logger("github")
 
 READ_ONLY_METHODS = frozenset({"GET", "HEAD"})
+# Shared with the GitHub App writer (Slice 9), so both adapters speak the same API version.
+GITHUB_ACCEPT = "application/vnd.github+json"
+GITHUB_API_VERSION = "2022-11-28"
 MAX_ISSUE_NUMBER = 2**31 - 1
-USER_AGENT = "ai-software-factory/0.2 (read-only)"
+USER_AGENT = "ai-software-factory/0.3 (read-only)"
 # Search pacing defaults (GitHub allows 10 search requests/minute anonymously and 30 with a token).
 SEARCH_PER_MINUTE_ANONYMOUS = 8
 SEARCH_PER_MINUTE_TOKEN = 25
@@ -35,6 +39,7 @@ MAX_TIMELINE_PAGES = 3
 # Approval checks read every comment of an Issue; with more than this many pages they fail closed.
 MAX_COMMENT_PAGES = 10
 COMMIT_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+BRANCH_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 
 
 def _enforce_read_only(request: httpx.Request) -> None:
@@ -163,6 +168,24 @@ def pull_to_item(repository: str, raw: dict[str, Any]) -> GitHubItem:
                           code="GITHUB_UNAVAILABLE") from exc
 
 
+def pull_request_info(repository: str, raw: dict[str, Any]) -> PullRequestInfo:
+    """A Pull-Request-API object as PullRequestInfo (state `merged` when GitHub reports a merge time)."""
+    try:
+        number = int(raw["number"])
+        merged_at = _parse_dt(raw.get("merged_at"))
+        state = "merged" if merged_at else ("closed" if raw.get("state") == "closed" else "open")
+        head = raw.get("head") or {}
+        base = raw.get("base") or {}
+        return PullRequestInfo(number=number, url=str(raw.get("html_url") or
+                                                      f"https://github.com/{repository}/pull/{number}"),
+                               state=state, head_ref=str(head.get("ref") or ""), head_sha=str(head.get("sha") or ""),
+                               base_ref=str(base.get("ref") or ""), merged_at=merged_at,
+                               author_login=(raw.get("user") or {}).get("login"))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise GitHubError("GitHub returned a pull request in an unexpected format.",
+                          code="GITHUB_UNAVAILABLE") from exc
+
+
 def comment_from_raw(raw: dict[str, Any]) -> IssueComment:
     """An Issue comment from the REST API. Malformed comments raise, so an approval check never skips one."""
     try:
@@ -208,8 +231,8 @@ class GitHubRestReader:
         wall_clock: Callable[[], float] = time.time,
     ) -> None:
         headers = {
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
+            "Accept": GITHUB_ACCEPT,
+            "X-GitHub-Api-Version": GITHUB_API_VERSION,
             "User-Agent": USER_AGENT,
         }
         if token:
@@ -449,6 +472,48 @@ class GitHubRestReader:
         raise GitHubError(
             f"Issue #{number} has more comments than the Factory reads ({MAX_COMMENT_PAGES * 100}), so a later "
             "decision could be missed.", code="APPROVAL_COMMENTS_INCOMPLETE")
+
+    # ------------------------------------------------------------------ pull requests (read-only, Slice 9)
+
+    def find_pull_requests(self, repository: str, head_owner: str, branch: str) -> list[PullRequestInfo]:
+        """Pull requests in any state whose head is `<head_owner>:<branch>`."""
+        repository = self._validate_repository(repository)
+        response = self._get(f"/repos/{repository}/pulls", repository=repository,
+                             params={"head": f"{head_owner}:{branch}", "state": "all", "per_page": 30})
+        return [pull_request_info(repository, raw) for raw in self._json(response, list) if isinstance(raw, dict)]
+
+    def get_pull_request(self, repository: str, number: int) -> PullRequestInfo:
+        repository = self._validate_repository(repository)
+        self._validate_number(number)
+        response = self._get(f"/repos/{repository}/pulls/{number}", repository=repository)
+        return pull_request_info(repository, self._json(response, dict))
+
+    def branch_exists(self, repository: str, branch: str) -> bool:
+        """True when the repository on GitHub has this branch (GET returns 404 when it does not)."""
+        repository = self._validate_repository(repository)
+        if not BRANCH_NAME_RE.match(branch or ""):
+            raise GitHubError(f"Invalid branch name: {branch!r}.", code="INVALID_INPUT")
+        try:
+            self._get(f"/repos/{repository}/git/ref/heads/{branch}", repository=repository)
+        except GitHubError as exc:
+            if exc.code == "GITHUB_NOT_FOUND":
+                return False
+            raise
+        return True
+
+    def check_runs(self, repository: str, sha: str) -> list[CheckRun]:
+        """The check runs (CI jobs) GitHub reports for a commit."""
+        repository = self._validate_repository(repository)
+        if not COMMIT_SHA_RE.match(sha or ""):
+            raise GitHubError(f"Invalid commit SHA: {sha!r}.", code="INVALID_INPUT")
+        response = self._get(f"/repos/{repository}/commits/{sha}/check-runs", repository=repository,
+                             params={"per_page": 100})
+        runs = self._json(response, dict).get("check_runs")
+        if not isinstance(runs, list):
+            raise GitHubError("GitHub returned an unexpected check runs response.", code="GITHUB_UNAVAILABLE")
+        return [CheckRun(name=str(raw.get("name") or "check"), status=str(raw.get("status") or "unknown"),
+                         conclusion=raw.get("conclusion") or None, url=raw.get("html_url") or None)
+                for raw in runs if isinstance(raw, dict)]
 
     # ------------------------------------------------------------------ internals
 

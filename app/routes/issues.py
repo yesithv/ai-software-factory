@@ -182,6 +182,7 @@ def _render_detail(number: int, *, proposal_id: str | None, evidence_id: int | N
         project_status=svc.project_status.issue_status(project, number),
         approval=approval,
         development=svc.development.panel(project, number, bool(approval and approval.is_approved)),
+        pull_request=svc.pull_requests.for_issue(project.slug, number),
     )
 
 

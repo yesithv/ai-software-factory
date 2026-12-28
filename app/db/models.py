@@ -8,6 +8,8 @@
   most one active development run across the Factory.
 - development_runs: details of each development run (Slice 8): approval hash, workspace, agent attempts, checks,
   guards and the SHA-256 of the resulting diff.
+- pull_requests: the branch and pull request a `pull_request` run published for one development run (Slice 9), with
+  the last status read from GitHub. At most one pull request is recorded per development run.
 - evidence_checks / evidence_candidates: immutable Evidence Check records (a re-run inserts a new record);
   SQLite triggers reject any UPDATE or DELETE.
 - approval_decisions: append-only log of the approval commands the Factory verified in Issue comments (Slice 7).
@@ -73,6 +75,8 @@ class ProjectRow(Base):
                                                              server_default="Approval Type")
     project_approval_decision_field: Mapped[str] = mapped_column(String(100), default="Approval Decision",
                                                                  server_default="Approval Decision")
+    # Slice 9 (schema v6): the dev site shown after a pull request is merged into the development branch.
+    dev_site_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
@@ -213,6 +217,41 @@ class DevelopmentRunRow(Base):
     feedback_round: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class PullRequestRow(Base):
+    """A `pull_request` run (1:1 with runs, Slice 9): the branch pushed and the pull request opened with the GitHub
+    App for one development run. At most one pull request is recorded per development run."""
+
+    __tablename__ = "pull_requests"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id"), primary_key=True)
+    development_run_id: Mapped[int] = mapped_column(ForeignKey("runs.id"), index=True)
+    approval_hash: Mapped[str] = mapped_column(String(64))
+    branch: Mapped[str] = mapped_column(String(200))
+    base_branch: Mapped[str] = mapped_column(String(100))
+    base_sha: Mapped[str] = mapped_column(String(64))
+    diff_sha256: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(Text)
+    bot_login: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # "opened" (by this run), "existing" (found on GitHub and recorded), "failed".
+    result: Mapped[str] = mapped_column(String(20), default="pending")
+    number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    head_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    pushed: Mapped[bool] = mapped_column(Boolean, default=False)
+    state: Mapped[str | None] = mapped_column(String(20), nullable=True)  # open / closed / merged
+    merged_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    check_runs: Mapped[list] = mapped_column(JSON, default=list)
+    status_checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    warnings: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        Index("ux_pull_requests_one_per_development", "development_run_id", unique=True,
+              sqlite_where=text("number IS NOT NULL")),
+    )
 
 
 class EvidenceCheckRow(Base):

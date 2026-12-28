@@ -9,11 +9,13 @@ from ..domain.errors import FactoryError
 from ..domain.states import ACTIVE_STATES, RunState
 from ..schemas.development import MAX_FEEDBACK_CHARS
 from ..services.development.service import FEEDBACK_STATES
+from ._helpers import safe_next_url
 
 bp = Blueprint("runs", __name__, url_prefix="/executions")
 
 PAGE_SIZE = 25
 BATCH_ID = re.compile(r"[0-9a-f]{1,32}")
+SHA256_RE = re.compile(r"[0-9a-f]{64}")
 STATE_FILTERS = {
     "": ("All", None),
     "active": ("In progress", set(ACTIVE_STATES)),
@@ -63,6 +65,10 @@ def detail(run_id: int):
     position = svc.runs.queue_positions().get(run.id) if run.is_active else None
     if run.is_development:
         return _development_detail(run)
+    if run.is_pull_request:
+        stored = svc.pull_request_store.get(run.id)
+        if stored is not None:
+            return redirect(url_for("runs.detail", run_id=stored.development_run_id, _anchor="pull-request"))
     return render_template("run_detail.html", run=run, queue_position=position,
                            evidence=svc.evidence_store.by_runs([run.id]).get(run.id))
 
@@ -75,6 +81,9 @@ def _development_detail(run):
     profile = development.profile(project) if project else None
     artifacts = development.artifacts(record) if record else []
     can_feedback = bool(record and record.has_workspace and run.state in FEEDBACK_STATES)
+    pull_requests = svc.pull_requests
+    pull_request = pull_requests.recorded_for(run.id) if record else None
+    attempt = pull_requests.latest_attempt(run.id) if record and pull_request is None else None
     return render_template(
         "development_detail.html", run=run, record=record, profile=profile, artifacts=artifacts,
         artifact_names={item.name for item in artifacts},
@@ -86,7 +95,92 @@ def _development_detail(run):
         can_feedback=can_feedback,
         feedback_blocker=development.feedback_blocker(run, record) if can_feedback else None,
         max_feedback_chars=MAX_FEEDBACK_CHARS,
+        project=project,
+        pull_request=pull_request,
+        pr_failed_run=attempt[1] if attempt and attempt[1].failure else None,
+        pr_blocker=(pull_requests.local_blocker(run, record)
+                    if record and pull_request is None and not run.is_active else None),
     )
+
+
+def _error_text(exc: FactoryError) -> str:
+    return exc.message if exc.code in {"INVALID_INPUT", "WORKSPACE_IN_USE"} else f"{exc.message} {exc.info.guidance}"
+
+
+def _development_run(run_id: int):
+    svc = services()
+    run = svc.runs.get(run_id)
+    if run is None or not run.is_development:
+        abort(404)
+    project = svc.projects.get(run.project_slug)
+    if project is None:
+        abort(404)
+    return run, project
+
+
+@bp.get("/<int:run_id>/pull-request")
+def pull_request_preview(run_id: int):
+    """Every precondition is checked (GitHub is only read) and the exact writes are shown before the owner confirms."""
+    run, project = _development_run(run_id)
+    try:
+        plan = services().pull_requests.preview(project, run_id)
+    except FactoryError as exc:
+        flash(_error_text(exc), "error")
+        return redirect(url_for("runs.detail", run_id=run_id, _anchor="pull-request"))
+    if plan.existing is not None:
+        flash(f"Pull request #{plan.existing.number} already exists on GitHub for {plan.branch}. It was recorded and "
+              "is shown below; nothing was pushed.", "info")
+        return redirect(url_for("runs.detail", run_id=run_id, _anchor="pull-request"))
+    return render_template("pull_request_preview.html", run=run, plan=plan, project=project,
+                           timeout_s=services().settings.pr_timeout_s)
+
+
+@bp.post("/<int:run_id>/pull-request")
+def pull_request_open(run_id: int):
+    """The owner's confirmation: push the branch and open the pull request (the only GitHub writes)."""
+    _, project = _development_run(run_id)
+    expected = request.form.get("diff_sha256", "").strip().lower()
+    if not SHA256_RE.fullmatch(expected):
+        flash("The form did not include the diff SHA-256 from the preview. Open the preview again.", "error")
+        return redirect(url_for("runs.detail", run_id=run_id, _anchor="pull-request"))
+    try:
+        result = services().pull_requests.publish(project, run_id, expected_diff_sha256=expected)
+    except FactoryError as exc:
+        flash(_error_text(exc), "error")
+        return redirect(url_for("runs.detail", run_id=run_id, _anchor="pull-request"))
+    stored = result.record
+    if result.created:
+        flash(f"Pull request #{stored.number} opened to {stored.base_branch} from {stored.branch} by "
+              f"{stored.bot_login}. Review and merge it on GitHub; the Factory never merges.", "success")
+    else:
+        flash(f"Pull request #{stored.number} already exists; no second pull request was opened.", "info")
+    for warning in result.warnings:
+        flash(warning, "warning")
+    return redirect(url_for("runs.detail", run_id=run_id, _anchor="pull-request"))
+
+
+@bp.post("/pull-requests/<int:pr_run_id>/refresh")
+def pull_request_refresh(pr_run_id: int):
+    """Read the pull request and its check runs from GitHub again (GET only)."""
+    svc = services()
+    stored = svc.pull_request_store.get(pr_run_id)
+    run = svc.runs.get(pr_run_id)
+    if stored is None or run is None:
+        abort(404)
+    back = safe_next_url(request.form.get("next"),
+                         url_for("runs.detail", run_id=stored.development_run_id, _anchor="pull-request"))
+    project = svc.projects.get(run.project_slug)
+    if project is None:
+        abort(404)
+    try:
+        updated = svc.pull_requests.refresh(project, pr_run_id)
+    except FactoryError as exc:
+        flash(_error_text(exc), "error")
+        return redirect(back)
+    state = updated.state_label[0]
+    flash(f"Pull request #{updated.number}: {state}, {len(updated.check_runs)} check run"
+          f"{'' if len(updated.check_runs) == 1 else 's'}. Read from GitHub (read-only).", "success")
+    return redirect(back)
 
 
 @bp.post("/<int:run_id>/feedback")
@@ -112,14 +206,21 @@ def feedback(run_id: int):
 
 @bp.post("/<int:run_id>/discard")
 def discard(run_id: int):
-    """Remove the run's worktree and local branch (local only). The run's artifacts are kept."""
+    """Remove the run's worktree and local branch (local only). The run's artifacts are kept. Idempotent."""
     try:
-        services().development.discard(run_id)
+        _, outcome = services().development.discard(run_id)
     except FactoryError as exc:
-        flash(f"{exc.message} {exc.info.guidance}" if exc.code != "INVALID_INPUT" else exc.message, "error")
+        flash(_error_text(exc), "error")
         return redirect(url_for("runs.detail", run_id=run_id))
-    flash(f"The workspace of execution #{run_id} was discarded (worktree and local branch removed). Its logs, "
-          "transcript and diff are kept.", "success")
+    if outcome == "already":
+        flash(f"The workspace of execution #{run_id} was already discarded.", "info")
+    elif outcome == "pruned":
+        flash(f"The workspace of execution #{run_id} was discarded. Its folder was missing or incomplete, so git "
+              "forgot it (git worktree prune) and the local branch was deleted. Logs, transcript and diff are kept.",
+              "success")
+    else:
+        flash(f"The workspace of execution #{run_id} was discarded (worktree and local branch removed). Its logs, "
+              "transcript and diff are kept.", "success")
     return redirect(url_for("runs.detail", run_id=run_id))
 
 

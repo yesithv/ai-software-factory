@@ -12,8 +12,9 @@ from ...schemas.development import ChangedFile
 SECRET_PATTERNS = (
     ("a GitHub token (ghp_)", re.compile(r"ghp_")),
     ("a GitHub token (github_pat_)", re.compile(r"github_pat_")),
+    ("a GitHub App installation token (ghs_)", re.compile(r"ghs_")),
     ("an Authorization header", re.compile(r"Authorization:", re.IGNORECASE)),
-    ("a private key", re.compile(r"BEGIN .*PRIVATE KEY")),
+    ("a private key or PEM block (-----BEGIN)", re.compile(r"-----BEGIN|BEGIN .*PRIVATE KEY")),
 )
 DEPENDENCY_FILES = frozenset({"pubspec.yaml", "pubspec.lock"})
 MAX_CHANGED_LINES = 500

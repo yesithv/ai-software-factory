@@ -1,4 +1,4 @@
-"""Schema migrations v1 -> v2 -> v3 -> v4 -> v5 against a database created by the v0.1.0 code."""
+"""Schema migrations v1 -> v2 -> v3 -> v4 -> v5 -> v6 against a database created by the v0.1.0 code."""
 
 from __future__ import annotations
 
@@ -7,16 +7,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from sqlalchemy.exc import DatabaseError
+from sqlalchemy.exc import DatabaseError, IntegrityError
 
 from app import create_app
 from app.config import Settings
 from app.db.approvals import SqlApprovalStore
 from app.db.database import SCHEMA_VERSION, Database
 from app.db.evidence import SqlEvidenceStore
-from app.db.migrations import migrate_1_to_2, migrate_2_to_3, migrate_3_to_4, migrate_4_to_5
+from app.db.migrations import migrate_1_to_2, migrate_2_to_3, migrate_3_to_4, migrate_4_to_5, migrate_5_to_6
 from app.db.projects import SqlProjectRepository
 from app.db.proposals import SqlProposalStore
+from app.db.pull_requests import SqlPullRequestStore
 from app.db.runs import DuplicateRunError, RunRepository
 from app.domain.states import KIND_DEVELOPMENT, RunState
 from app.schemas.approval import ApprovalDecision
@@ -72,7 +73,7 @@ def test_fixture_is_a_v01_database():
 def test_migration_preserves_every_v01_row_and_backs_up_first(migrated):
     path, db, before, backup = migrated
     after = snapshot(path)
-    assert before["version"] == 1 and after["version"] == SCHEMA_VERSION == 5
+    assert before["version"] == 1 and after["version"] == SCHEMA_VERSION == 6
     assert after["counts"] == before["counts"] == {"projects": 2, "issue_snapshots": 3, "proposals": 3, "runs": 5}
     assert after["proposals"] == before["proposals"]  # payloads byte-for-byte identical
     assert after["runs"] == before["runs"] and after["snapshots"] == before["snapshots"]
@@ -327,7 +328,7 @@ def test_migration_4_to_5_adds_the_feedback_columns_and_keeps_development_runs(t
     before = _rows(path, "runs"), _development_rows(path)
     db = Database(f"sqlite:///{path.as_posix()}")
     backup = db.init_schema()
-    assert snapshot(path)["version"] == SCHEMA_VERSION == 5
+    assert snapshot(path)["version"] == SCHEMA_VERSION
     assert set(FEEDBACK_COLUMNS) <= set(_development_columns(path))
     assert backup is not None and backup.name.startswith("factory.v4.")
     after_rows = _development_rows(path)
@@ -347,3 +348,55 @@ def _development_rows(path: Path) -> list:
         return connection.execute("SELECT * FROM development_runs ORDER BY run_id").fetchall()
     finally:
         connection.close()
+
+
+# ---------------------------------------------------------------- v5 -> v6 (Slice 9, pull requests)
+
+
+def v05_database(folder: Path) -> Path:
+    """A schema version 5 database (the latest before Slice 9), with one development run."""
+    path = v04_database(folder)
+    db = Database(f"sqlite:///{path.as_posix()}")
+    with db.engine.begin() as connection:
+        migrate_4_to_5(connection)
+        connection.exec_driver_sql("PRAGMA user_version = 5")
+    db.dispose()
+    return path
+
+
+def test_migration_5_to_6_adds_pull_requests_and_the_dev_site_url(tmp_path):
+    path = v05_database(tmp_path)
+    before, development_before = snapshot(path), _development_rows(path)
+    assert "pull_requests" not in before["tables"]
+    db = Database(f"sqlite:///{path.as_posix()}")
+    backup = db.init_schema()
+    after = snapshot(path)
+    assert (before["version"], after["version"]) == (5, SCHEMA_VERSION) and SCHEMA_VERSION == 6
+    for key in ("counts", "proposals", "runs", "snapshots"):
+        assert after[key] == before[key], key
+    assert _development_rows(path) == development_before
+    assert "pull_requests" in after["tables"]
+    assert backup is not None and backup.name.startswith("factory.v5.") and snapshot(backup)["version"] == 5
+    projects = SqlProjectRepository(db)
+    assert projects.get("run-for-win").dev_site_url == "https://yesithv.github.io/lego-custom-character/dev/"
+    assert projects.get("synthetic").dev_site_url is None
+
+    assert db.init_schema() is None  # idempotent
+    with db.engine.begin() as connection:
+        migrate_5_to_6(connection)
+    connection = sqlite3.connect(path)
+    try:
+        assert [row[1] for row in connection.execute("PRAGMA table_info(projects)")].count("dev_site_url") == 1
+    finally:
+        connection.close()
+
+    store = SqlPullRequestStore(db)
+    common = {"development_run_id": 1, "approval_hash": "abcdef123456", "branch": "factory/issue-84-abcdef12",
+              "base_branch": "dev", "base_sha": "a" * 40, "diff_sha256": "b" * 64, "title": "Title (#84)"}
+    store.create(1, **common)
+    store.update(1, number=7, url="https://github.com/o/r/pull/7", result="opened")
+    assert store.recorded_for(1).number == 7
+    store.create(2, **common)
+    with pytest.raises(IntegrityError):  # at most one recorded pull request per development run
+        store.update(2, number=8)
+    db.dispose()

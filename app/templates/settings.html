@@ -19,7 +19,7 @@
       </dd></div>
       <div><dt>Request timeout</dt><dd>{{ settings.github_timeout_s|round(1) }} seconds</dd></div>
       <div><dt>Issue list cache</dt><dd>{{ settings.issue_cache_ttl_s }} seconds</dd></div>
-      <div><dt>Write operations</dt><dd>{{ ui.badge("Never", "neutral") }} <span class="muted small">The Factory only reads from GitHub</span></dd></div>
+      <div><dt>Write operations</dt><dd>{{ ui.badge("Pull requests only", "neutral") }} <span class="muted small">This token only reads. Writes go through the GitHub App, after your confirmation (see Pull request readiness)</span></dd></div>
     </dl>
     <form method="post" action="{{ url_for('settings.test_github') }}" data-disable-on-submit>
       {{ ui.csrf_field() }}
@@ -27,7 +27,7 @@
     </form>
     <details class="help">
       <summary>How to configure a GitHub token</summary>
-      <p>Create a <strong>classic</strong> personal access token with only the <code>read:project</code> scope. It can read public repositories and the GitHub Project status; fine-grained tokens cannot read Projects owned by a user account. Set it as <code>GITHUB_TOKEN</code> in your <code>.env</code> file and restart the Factory. The token is kept in memory only and is never stored in the database, logs or pages. The Factory never writes to GitHub, whatever the token allows.</p>
+      <p>Create a <strong>classic</strong> personal access token with only the <code>read:project</code> scope. It can read public repositories and the GitHub Project status; fine-grained tokens cannot read Projects owned by a user account. Set it as <code>GITHUB_TOKEN</code> in your <code>.env</code> file and restart the Factory. The token is kept in memory only and is never stored in the database, logs or pages. The Factory never writes to GitHub with this token, whatever it allows; pull requests use the GitHub App instead.</p>
     </details>
   </section>
 
@@ -157,7 +157,40 @@
     </form>
     <details class="help">
       <summary>How development runs work</summary>
-      <p>Install GitHub Copilot CLI and sign in once with <code>/login</code> in a terminal; Git and Flutter must be on PATH. The Factory never passes its own GitHub token to the agent, so the CLI uses your sign-in. Each run uses AI credits from your Copilot plan. Changes stay uncommitted in a worktree under the workspaces folder; nothing is pushed.</p>
+      <p>Install GitHub Copilot CLI and sign in once with <code>/login</code> in a terminal; Git and Flutter must be on PATH. The Factory never passes its own GitHub token to the agent, so the CLI uses your sign-in. Each run uses AI credits from your Copilot plan. Changes stay uncommitted in a worktree under the workspaces folder; nothing is pushed until you open a pull request.</p>
+    </details>
+    {% else %}
+    <p class="muted">No active project.</p>
+    {% endif %}
+  </section>
+
+  <section class="card" aria-labelledby="pull-request-settings" id="pull-request-settings">
+    <div class="card-header">
+      <h2>Pull request readiness</h2>
+      {% if pr_readiness %}{{ ui.badge(pr_readiness.label[0], pr_readiness.label[1]) }}{% else %}{{ ui.badge("Not checked yet", "neutral") }}{% endif %}
+    </div>
+    {% if project %}
+    <dl class="meta-list">
+      <div><dt>Client ID</dt><dd>{% if settings.github_app_client_id %}<code>{{ settings.github_app_client_id }}</code>{% else %}<span class="muted">Not set</span>{% endif %} <span class="muted small cell-sub"><code>FACTORY_GITHUB_APP_CLIENT_ID</code></span></dd></div>
+      <div><dt>Private key file</dt><dd>{% if settings.github_app_private_key_path %}<code class="path">{{ settings.github_app_private_key_path }}</code>{% else %}<span class="muted">Not set</span>{% endif %} <span class="muted small cell-sub"><code>FACTORY_GITHUB_APP_PRIVATE_KEY_PATH</code>, path only; the key is never shown</span></dd></div>
+      <div><dt>Time limit</dt><dd>{{ settings.pr_timeout_s }} seconds for commit, push and pull request <span class="muted small"><code>FACTORY_PR_TIMEOUT_SECONDS</code></span></dd></div>
+      {% if pr_readiness %}
+      {% for item in pr_readiness.items %}
+      <div><dt>{{ item.name }}</dt><dd>{% if item.level == "ok" %}{{ ui.badge("OK", "success") }}{% elif item.level == "warn" %}{{ ui.badge("Warning", "warning") }}{% else %}{{ ui.badge("Failed", "danger") }}{% endif %} <span class="small">{{ item.text }}</span></dd></div>
+      {% endfor %}
+      <div><dt>Last checked</dt><dd>{{ pr_readiness.checked_at|utc }}</dd></div>
+      {% elif pr_config_problem %}
+      <div><dt>Configuration</dt><dd>{{ ui.badge("Incomplete", "danger") }} <span class="small">{{ pr_config_problem }}</span></dd></div>
+      {% endif %}
+    </dl>
+    <form method="post" action="{{ url_for('settings.check_pull_requests') }}" data-disable-on-submit>
+      {{ ui.csrf_field() }}
+      <button class="btn btn-secondary" type="submit" data-busy-text="Reading the GitHub App…">Check</button>
+    </form>
+    <p class="muted small">Check reads the App, its installation on {{ project.repository }} and the bot user from GitHub with GET requests. It writes nothing and does not create a token.</p>
+    <details class="help">
+      <summary>How to set up the GitHub App</summary>
+      <p>Register a GitHub App under your account with Repository permissions <strong>Contents: Read and write</strong> and <strong>Pull requests: Read and write</strong> (Metadata: Read-only is mandatory), no other permissions and the webhook inactive. Install it with "Only select repositories" on {{ project.repository }}. Generate a private key and store the <code>.pem</code> outside this repository and outside the workspaces folder. Set the App's client ID and the key path in <code>.env</code> and restart the Factory. Commits and pull requests then appear as <code>&lt;app-slug&gt;[bot]</code>; the Factory never merges.</p>
     </details>
     {% else %}
     <p class="muted">No active project.</p>

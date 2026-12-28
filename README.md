@@ -9,11 +9,13 @@ adds the read-only **Evidence Check** and **GitHub Project status**. **Slice 7**
 **Approval Gate**: you approve one exact proposal version with a comment on the Issue, and the Factory
 verifies it without writing anything to GitHub. **Slice 8** adds **approved development**: GitHub Copilot CLI
 implements an approved proposal in an isolated worktree on this PC, and the Factory runs the project checks
-itself. Nothing is committed, pushed or published yet:
+itself. **Slice 9** closes the MVP (**v0.3.0**): after your confirmation, the Factory commits that change as a
+**GitHub App bot**, pushes one `factory/*` branch and opens a **pull request to `dev`**. You review and merge it on
+GitHub; the Factory never merges:
 
 ```
-GitHub Issue → AI analysis + Evidence Check → Human approval → Automated development → PR review → Deployment
-   (v0.1)        (v0.1)       (Slice 6)         (Slice 7)          (Slice 8, local)      (Slice 9)    (later)
+GitHub Issue → AI analysis + Evidence Check → Human approval → Automated development → PR to dev → Human merge → Deployment
+   (v0.1)        (v0.1)       (Slice 6)         (Slice 7)          (Slice 8, local)      (Slice 9)    (on GitHub)  (GitHub Actions)
 ```
 
 The Factory is a standalone application. **Run For Win** (`yesithv/lego-custom-character`) is only the first
@@ -24,9 +26,10 @@ Nothing in the code depends on a specific project.
 
 | Does | Does not (by design) |
 |---|---|
-| Lists real open Issues of the selected repository (GitHub REST, read-only) | Write to GitHub: no comments, labels, closures, Project field updates, branches or PRs |
-| Analyzes one Issue or a bounded batch with Ollama `llama3.2:latest` in the background | Commit, push, merge or open pull requests: the agent's changes stay uncommitted in a local worktree |
+| Lists real open Issues of the selected repository (GitHub REST, read-only) | Write to GitHub outside the confirmed pull request: no comments, labels, closures, Project field updates, merges or reviews |
+| Analyzes one Issue or a bounded batch with Ollama `llama3.2:latest` in the background | Merge, approve, close the Issue or touch `dev`/`main` directly; never push with `--force` |
 | **Approved development**: runs GitHub Copilot CLI for an Approved proposal in an isolated worktree, then runs the project checks itself | Run the coding agent in the Factory's own folder, with the Factory's token, or without a verified approval |
+| **Pull requests**: after your confirmation, commits the stored diff as a GitHub App bot, pushes one `factory/*` branch and opens a pull request to `dev` (`Refs #N`) | Use your personal credentials to write, or let the coding agent commit or push |
 | Separates the **original Issue (confirmed)** from **AI proposals (unconfirmed)** | Treat AI output as confirmed requirements |
 | Verifies every quoted piece of evidence against the original text | Infer approvals: a proposal stays **Pending approval** until your own `/approve` comment is verified |
 | **Approval Gate**: verifies your `/approve`, `/changes` or `/reject` comment for one exact proposal hash (read-only) | Approve, comment, label or close anything itself; it only reads your comments |
@@ -126,10 +129,15 @@ cd "<worktree>"
 flutter run -d web-server --web-port 8080 --release
 ```
 
-Then open <http://localhost:8080>. **Discard workspace** removes the worktree and its local branch (artifacts in
-`<workspaces>\runs\r<run>` stay). **Open pull request** is disabled (*Coming later*, Slice 9). At most one
-development run runs at a time across the Factory. Passing checks do not prove that a UI change looks right: always
-review it visually.
+Then open <http://localhost:8080>. When you finish, press `q` in that terminal and close it before **Discard
+workspace**. **Discard workspace** removes the worktree and its local branch (artifacts in `<workspaces>\runs\r<run>`
+stay). It is idempotent: the button is disabled after the first click, a second click reports that the workspace
+was already discarded, and a folder that is missing or no longer a valid worktree is cleaned up with
+`git worktree prune`. If Windows cannot delete the folder because a program uses it, the message says so (never
+"check your internet connection"); the raw git error is in the log. At most one development run runs at a time
+across the Factory. Passing checks do not prove that a UI change looks right: always review it visually. Issue
+images that redirect to a host outside the allowlist are not attached; the warning names that host (never the
+path or query string).
 
 **Try again with feedback**: on a run that succeeded or failed and still owns its worktree, write what to change
 (required, at most 2,000 characters). The Factory re-verifies the approval on GitHub exactly like **Start Approved
@@ -143,6 +151,58 @@ total AI credits of all development runs of the Issue. The button is disabled wh
 **Cost:** every agent attempt uses AI credits from your Copilot plan, at most `FACTORY_CODING_MAX_AI_CREDITS`
 (default 60) per attempt. The Issue #94 spike (3 files, +35 −23, one session) used 16.47 AI credits.
 
+### Pull requests (Slice 9)
+
+The only GitHub writes of the Factory: **push one branch** and **open one pull request**, with a GitHub App's bot
+identity, after you confirm them in the UI. The coding agent never commits or pushes.
+
+1. On a succeeded development run, click **Open pull request**. It is enabled when local checks pass (all checks
+   passed, no guard failed, `diff.patch` matches its SHA-256, this is the latest succeeded run of that approval,
+   the App is configured); otherwise it stays disabled with the reason.
+2. The **preview** (GitHub is only read) verifies the approval again (*Approved*, not *Stale* or *Superseded*,
+   same hash), that no pull request exists for `<owner>:factory/issue-<n>-<hash8>` (one found is recorded and
+   shown instead) and that the branch does not exist on GitHub (if it does without a pull request, delete it on
+   GitHub), and checks pull request readiness. It shows the base and head branches, the bot identity, the title,
+   the description, the changed files, the commit message and the exact writes: *Push branch* and *Open a pull
+   request to `dev`*.
+3. **Push branch and open pull request** checks everything again (one lock per run; a second click returns the
+   same pull request) and, within `FACTORY_PR_TIMEOUT_SECONDS`:
+   - removes the run's worktree (refused if its diff changed: "The worktree changed after the run"), or prunes
+     it if it is already gone; the stored patch is the source of truth;
+   - `git fetch origin dev`, a temporary worktree at the run's **base SHA** on `factory/issue-<n>-<hash8>`,
+     `git apply --check` and `git apply --index` of `diff.patch`;
+   - commits as `<slug>[bot]` (`<bot user id>+<slug>[bot]@users.noreply.github.com`) with `--no-verify`,
+     `commit.gpgsign=false` and a message file without BOM: `<Issue title> (#<n>)`, then `Refs #<n>`, the approved
+     proposal hash, the Factory run and the diff SHA-256 (never `Fixes`, `Closes` or `Resolves`);
+   - mints a fresh installation token (Contents and Pull requests, this repository only) and runs
+     `git push --no-verify https://github.com/<owner>/<repo>.git HEAD:refs/heads/factory/issue-<n>-<hash8>`. The
+     token travels only in `GIT_CONFIG_*` environment variables (an `AUTHORIZATION: basic` extra header for
+     github.com, an empty `credential.helper` so Git Credential Manager can never use your own credentials, and
+     no hooks), never in argv, a remote URL or `.git/config`;
+   - opens the pull request to `dev` (not a draft) and removes the temporary worktree.
+4. The run page and the Issue page show the **pull request card**: number and link, state, head SHA, the check runs
+   of the head commit and **Refresh status** (GET only). After you merge on GitHub it shows **Merged into dev**
+   with the project's **Dev site URL** and the repository's Actions page. The Issue stays open; close it after the
+   promotion to `main`.
+
+The description has the summary and acceptance criteria (from the approved proposal and the Issue's *Acceptance
+criteria* list), changed files, the checks the Factory ran with durations, the agent's assumptions (escaped,
+at most 2,000 characters), the approval (hash, comment link, verification time), the Issue's AI credits, the
+provenance (run, base SHA, diff SHA-256), `Refs #<n>` and the line "Opened by AI Software Factory. Requires human
+review; the Factory never merges." It is limited to 60,000 characters; untrusted text gets no @mentions, `#`
+references or closing keywords.
+
+**GitHub App setup** (once, by the owner): register an App under your account with Repository permissions
+**Contents: Read and write** and **Pull requests: Read and write** (Metadata: Read-only is mandatory) and nothing
+else; webhook inactive; installable only on this account. Install it with "Only select repositories" on the
+managed repository. Generate a private key and keep the `.pem` **outside** this repository and outside
+`FACTORY_WORKSPACES_DIR` (for example `C:\YesithV\AI-Fatory\secrets\factory-bot.pem`). Set
+`FACTORY_GITHUB_APP_CLIENT_ID` (the `Iv...` client ID, used as the JWT issuer) and
+`FACTORY_GITHUB_APP_PRIVATE_KEY_PATH` in `.env`, restart, and click **Settings → Pull request readiness → Check**:
+it shows the key file (path only), the App slug and bot login, the installation, a warning if the App is installed
+on all repositories, and fails unless Contents and Pull requests are *write* (other permissions are warnings). The
+check uses GET requests with an App JWT (RS256, 9 minutes) and never creates a token. The key is read only to sign.
+
 ## Requirements (Windows)
 
 | Tool | Version | Notes |
@@ -155,6 +215,7 @@ total AI credits of all development runs of the Issue. The button is disabled wh
 | GitHub Copilot CLI | 1.0.129 tested | required for approved development: install it, run `copilot` once in a terminal and sign in with `/login`. Uses AI credits from your Copilot plan |
 | Flutter SDK | 3.x on PATH | required to develop Flutter projects (the checks run `flutter pub get`, `flutter analyze` and `flutter test`) |
 | GitHub token | recommended | a **classic** personal access token with **only** `read:project`; anonymous access works for public repositories (60 requests per hour, 10 searches per minute) but has no Project status |
+| GitHub App | required for pull requests | your own App with Contents and Pull requests (Read and write), installed only on the managed repository; see [Pull requests](#pull-requests-slice-9) |
 
 ## Setup
 
@@ -242,12 +303,13 @@ and press `F5` with the **AI Software Factory** launch configuration.
 5. **Settings**: effective configuration (secrets are never shown), **Test GitHub connection** /
    **Test Ollama connection**, the **GitHub Project** settings of the active project (Project URL, from which the
    owner and number are read, and the names of the *Status*, *Approval Type* and *Approval Decision* fields),
-   **Test GitHub Project access**, the Evidence Check limits and **Development readiness** (Copilot CLI, Git and
-   Flutter versions, workspaces folder, AI credit limit; **Check development readiness** checks again).
+   **Test GitHub Project access**, the Evidence Check limits, **Development readiness** (Copilot CLI, Git and
+   Flutter versions, workspaces folder, AI credit limit; **Check development readiness** checks again) and **Pull
+   request readiness** (GitHub App, key file path, installation and permissions; **Check** reads them from GitHub).
 
 Approvals happen in GitHub: comment `/approve <hash>` on the Issue yourself, then click **Check approvals**.
-Then click **Start Approved Development** on the Issue page to let the coding agent implement it locally.
-Copy what you accept from the proposal into the Issue yourself. The Factory never publishes anything.
+Then click **Start Approved Development** on the Issue page to let the coding agent implement it locally, review
+the run and click **Open pull request**. Review, approve and merge the pull request on GitHub yourself.
 
 ## Configuration
 
@@ -288,18 +350,26 @@ All settings are environment variables, read from `.env` at start-up (real envir
 | `FACTORY_CODING_MAX_ATTEMPTS` | `2` | Agent attempts per development run (a retry gets the failed check output) |
 | `FACTORY_CHECK_TIMEOUT_SECONDS` | `900` | Limit per project check |
 | `FACTORY_CHECK_BUILD_WEB` | `false` | Also run `flutter build web --release` as a check |
+| `FACTORY_GITHUB_APP_CLIENT_ID` | empty | GitHub App client ID (`Iv...`), the JWT issuer; required for pull requests |
+| `FACTORY_GITHUB_APP_PRIVATE_KEY_PATH` | empty | Absolute path of the App's `.pem`; must exist outside this repository and outside `FACTORY_WORKSPACES_DIR` (otherwise readiness fails). Only the path is ever shown |
+| `FACTORY_PR_TIMEOUT_SECONDS` | `180` | Limit for the whole commit + push + pull request operation (30-1800) |
 | `FACTORY_QUEUE_CAPACITY` | `50` | Maximum queued runs |
 
-Projects (repository, branches, stack, description, GitHub Project URL, max batch size up to 20) are managed
-on the **Projects** page; the GitHub Project field names are edited in **Settings**. Both are stored in SQLite.
+Projects (repository, branches, stack, description, GitHub Project URL, dev site URL, max batch size up to 20) are
+managed on the **Projects** page; the GitHub Project field names are edited in **Settings**. Both are stored in
+SQLite.
+
+New dependencies in v0.3: `PyJWT` (>= 2.10, signs the App JWT) and `cryptography` (>= 44, RS256). Run
+`.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt` after updating.
 
 ## Upgrading from v0.1 (database migration)
 
-The first start of this version migrates `instance\factory.db` to the latest schema version (5):
+The first start of this version migrates `instance\factory.db` to the latest schema version (6):
 version 1 → 2 adds the Evidence Check tables (Slice 6), 2 → 3 adds the append-only `approval_decisions` table
 (Slice 7), 3 → 4 adds the `development_runs` table and rebuilds the "one active run" indexes so they also
-cover the development states (Slice 8), and 4 → 5 adds the feedback-round columns (`parent_run_id`, `feedback`,
-`feedback_round`) to `development_runs`.
+cover the development states (Slice 8), 4 → 5 adds the feedback-round columns (`parent_run_id`, `feedback`,
+`feedback_round`) to `development_runs`, and 5 → 6 adds the `pull_requests` table and the projects'
+`dev_site_url` column (set to `https://yesithv.github.io/lego-custom-character/dev/` for Run For Win) (Slice 9).
 
 - Before changing anything, the Factory copies the database with SQLite's online backup API to
   `instance\backups\factory.v<old version>.<UTC timestamp>.db`. Backups are never deleted automatically.
@@ -340,19 +410,35 @@ stdin does not work. On 2026-12-26 with Copilot CLI 1.0.129 the **stdin** method
 `--disallow-temp-dir` (exit code 0, 8 s, 6.58 AI credits), so that flag is required too. The CLI rejects
 `--max-ai-credits` below 30.
 
+**Opt-in GitHub App readiness test** (GET requests with the App JWT plus minting one installation token; it never
+pushes, creates a branch or opens a pull request). It reads the two App variables from `.env`:
+
+```powershell
+$env:FACTORY_LIVE_GITHUB_APP = "1"
+.\.venv\Scripts\python.exe -m pytest -m live tests\test_live_github_app.py -rA -s
+Remove-Item Env:FACTORY_LIVE_GITHUB_APP
+```
+
+There is deliberately no live test that pushes or opens a pull request.
+
 The offline suite covers:
 
 - configuration and the GitHub REST, GraphQL and Ollama adapters (mocked HTTP), including the read-only guards;
 - the analysis schema, quote verification and the analysis service;
 - Evidence Check retrieval (search terms, queries, ranking, GitHub links), assessment and validation;
 - GitHub Project status and token-scope checks;
-- persistence, restarts, the v1 → v2 → v3 → v4 → v5 database migrations (against a v0.1 database fixture) and
+- persistence, restarts, the v1 → v2 → v3 → v4 → v5 → v6 database migrations (against a v0.1 database fixture) and
   immutable Evidence Check records;
 - the background worker (duplicate prevention, batches, queue limits, interruptions, Re-run evidence check);
 - approved development: Copilot CLI flags (required and forbidden), the allowlisted environment, workspace paths,
   the git command guard, approval re-verification, retries with check output, timeouts that kill the process
   tree, the scope guard and secret scan, Issue image downloads, an end-to-end run against a local git origin and
   feedback rounds (new session in the same worktree, diff truncation, per-round attempts, refusals);
+- pull requests: the App JWT (RS256, claims), discovery and the bot email, the HTTP write allowlist, redaction,
+  the guarded push (refspec, `--force`, URL), the push environment (token only in `GIT_CONFIG_*`), the commit
+  message (no BOM, no closing keywords), the description and its truncation, readiness rules, every refusal,
+  idempotency (an existing pull request, a double submit) and an end-to-end run that commits as the bot and pushes
+  to a local bare repository with mocked GitHub HTTP;
 - every Flask route, security headers and CSRF, and an English-only check of every page and state.
 
 ### Prompt regression tests
@@ -422,10 +508,11 @@ A modular monolith with ports and adapters. Providers are interchangeable behind
 
 ```
 app/
-  ports/        Interfaces: GitHubReader (+ EvidenceReader, ApprovalReader; future GitHubWriter), LLMProvider,
-                CodingAgentRunner
+  ports/        Interfaces: GitHubReader (+ EvidenceReader, ApprovalReader, PullRequestReader), GitHubWriter,
+                LLMProvider, CodingAgentRunner
   adapters/     github_rest.py (read-only REST, search pacing), github_graphql.py (allowlisted read-only
-                GraphQL), ollama.py (local LLM), tls.py (Windows certificate store)
+                GraphQL), github_app.py (the only writer: App JWT, installation token, pull request; HTTP
+                allowlist), ollama.py (local LLM), tls.py (Windows certificate store)
   prompts/      issue_analysis.py (v1.1), evidence_assessment.py (v1) and coding_task.py (coding-task/v1.1):
                 versioned prompts, untrusted-content fencing, JSON schemas
   schemas/      Pydantic models: issues, projects, analysis output, Evidence Checks, Project status, approvals,
@@ -438,8 +525,12 @@ app/
                 guard), workspace (managed clone, worktrees, diff), agent (Copilot CLI flags), checks (stack
                 profiles), guards (scope and secrets), images (GET-only downloads), readiness, service (start,
                 execute, discard)
+  services/pull_request/
+                content (title, description, commit message; no closing keywords), readiness (App, key file,
+                installation, permissions), service (preconditions, preview, publish with one lock per run,
+                status refresh)
   db/           SQLAlchemy 2 + SQLite repositories: projects, issue snapshots, proposals, runs, Evidence Checks,
-                approval decisions, development runs; migrations.py (schema versions and backups)
+                approval decisions, development runs, pull requests; migrations.py (schema versions and backups)
   domain/       run states and transitions, typed errors with user guidance
   routes/       Flask blueprints: dashboard, projects, issues, executions, settings, JSON polling API
   templates/    Jinja templates (English only), static/ CSS and JS (no inline scripts, strict CSP)
@@ -469,8 +560,8 @@ Key design points:
 
 | Next capability | Where it plugs in |
 |---|---|
-| v0.2 human approval gate | Implemented read-only in Slice 7 (`ApprovalService`, `approval_decisions`). Publishing proposal comments and updating Project fields need a `GitHubWriter` port and a separate bot identity first (`docs/TECH_DEBT.md` TD-09 to TD-11) |
-| v0.3 automated development | Implemented locally in Slice 8 (`DevelopmentService`, `CopilotCliRunner`, `development_runs`). Slice 9 commits the uncommitted worktree changes and opens the pull request with a separate bot identity (the disabled **Open pull request** button is the hook) |
+| v0.2 human approval gate | Implemented read-only in Slice 7 (`ApprovalService`, `approval_decisions`). Publishing proposal comments and updating Project fields would use the `GitHubWriter` port and the App's bot identity, with new allowlist entries (`docs/TECH_DEBT.md` TD-09, TD-10) |
+| v0.3 automated development and pull requests | Implemented in Slices 8 and 9 (`DevelopmentService`, `PullRequestService`, `GitHubAppWriter`, `development_runs`, `pull_requests`) |
 | Other LLM providers | Implement `LLMProvider` (`complete_json`, `check_health`) and wire it in `app/container.py` |
 | Other code hosts / GitHub CLI | Implement `GitHubReader` (including the evidence methods) and wire it in `app/container.py` |
 | Better duplicate retrieval | Add a source in `EvidenceRetriever` (for example local embeddings); ranking, assessment and validation stay unchanged |
@@ -495,7 +586,11 @@ Key design points:
 | Development refused: *The workspace of execution #N still exists* | Open that execution and click **Discard workspace** (its logs and diff are kept), then start again |
 | Development failed with `CODING_AGENT_FAILED` | Open **Errors (stderr)** of the attempt: sign-in, quota and AI credit limit messages appear there. Check that `copilot` works in a terminal |
 | Development failed with `CHECKS_FAILED` | Read the check logs on the run page; the agent had `FACTORY_CODING_MAX_ATTEMPTS` sessions to fix them |
-| **Discard workspace** fails | Close programs that use the worktree folder (for example a running `flutter run` or a terminal in it) and try again |
+| **Discard workspace** fails | Windows cannot delete the folder while a program uses it: press `q` in the terminal running `flutter run`, close terminals whose current folder is inside the worktree, then click **Discard workspace** again |
+| **Open pull request** is disabled | Read the reason under the button. *Not configured*: set the two App variables and restart. A later succeeded run of the same approval must be published instead |
+| Pull request refused: *The branch ... already exists on GitHub, without a pull request* | Delete that branch on GitHub (the Factory never deletes branches or force-pushes), then open the pull request again |
+| Pull request refused: *The worktree changed after the run* | Discard the workspace (the stored `diff.patch` is published) or start a new run |
+| **Settings → Pull request readiness** shows *Not ready* | Follow the failed line: key file outside the repository and workspaces, App installed on the repository, Contents and Pull requests set to Read and write |
 | `Configuration error: FACTORY_WORKSPACES_DIR ... must be outside the Factory repository` | Point it to a folder outside this repository, for example `C:\YesithV\AI-Fatory\factory-workspaces` |
 | `Configuration error: FACTORY_HOST must be a loopback address` | Use `127.0.0.1` or `localhost` |
 | Start from a clean state | Stop the server and delete `instance\factory.db` (projects are re-seeded from `projects.json`) |
@@ -508,11 +603,18 @@ Logs: the console, plus JSON lines in `instance\logs\factory.log` (rotated). Tok
   validation (DNS rebinding protection).
 - Tokens are read from the environment only. They are never stored in SQLite, logs, pages or regression
   recordings; Settings shows only the token type and its scopes.
-- GitHub access is read-only by construction:
+- GitHub reads are read-only by construction:
   - the REST adapter only sends `GET` requests, and an HTTP hook blocks any method other than `GET`/`HEAD`
     before it leaves the machine;
   - the GraphQL adapter only sends queries from a fixed allowlist, each parsed to confirm it contains no
     mutation, and its transport hook only allows `POST /graphql` with an allowlisted body.
+- GitHub writes go only through the GitHub App writer, after the owner's confirm click. Its HTTP hook allows exactly
+  the discovery GETs, `POST /app/installations/{id}/access_tokens` and `POST /repos/{owner}/{repo}/pulls`; anything
+  else (merges, reviews, comments, labels, Projects, PATCH, PUT, DELETE) raises before it is sent. The only git
+  write is `git push --no-verify <repo URL> HEAD:refs/heads/factory/issue-<n>-<hash8>` (never `--force`, never
+  another ref). The private key is read only to sign the JWT; JWTs and installation tokens stay in memory for one
+  operation, are passed to git only through environment variables, and are redacted (`ghs_`, `Bearer`, `basic`,
+  PEM blocks) from every log line, error and page.
 - Issue and candidate content is treated as untrusted. Prompt-injection attempts cannot trigger actions because
   the Factory has no actions to trigger. When injected instructions are detected, a candidate cannot keep a
   strong relation and a proposal cannot be *ready for human review*; all outputs are validated and labeled as
@@ -520,14 +622,15 @@ Logs: the console, plus JSON lines in `instance\logs\factory.log` (rotated). Tok
 - Approvals come only from Issue comments whose author is `FACTORY_APPROVER_LOGIN` with a `User` account, as
   reported by the GitHub API. Edited comments, other accounts, bots, unknown or superseded hashes and changed or
   closed Issues are ignored (fail closed). The Factory never writes comments, so it cannot approve its own
-  proposals.
+  proposals; its only writes (branch and pull request) are made by the App's bot, never with your account.
 - The coding agent only starts after the approval is verified again from GitHub, works in a worktree outside
   this repository, and gets an allowlisted environment: `GITHUB_TOKEN`, `GH_TOKEN`, `COPILOT_GITHUB_TOKEN` and any
   variable whose name contains TOKEN, SECRET, PASSWORD or KEY are never passed. It may read and write files and
   run `flutter`/`dart`, but git and gh are denied, the built-in GitHub MCP server is disabled and permission-
-  widening flags are refused by a guard. The Factory itself only runs an allowlisted set of git commands (no
-  commit, push, tag, merge, rebase or reset). `flutter test` runs the project's own code, so the allowlist is not
-  a sandbox (`docs/TECH_DEBT.md` TD-33).
+  widening flags are refused by a guard. The Factory itself only runs an allowlisted set of git commands (no tag,
+  merge, rebase or reset; `apply`, `commit` and the single guarded `push` only when you open a pull request).
+  `flutter test` runs the project's own code, so the allowlist is not a sandbox (`docs/TECH_DEBT.md` TD-33). The diff
+  secret scan also refuses `ghs_` tokens and any `-----BEGIN` block.
 
 ## Known limitations
 
@@ -553,15 +656,17 @@ Logs: the console, plus JSON lines in `instance\logs\factory.log` (rotated). Tok
   development run interrupted by a restart keeps its worktree; a Copilot CLI process that is still alive is
   reported on the run, never killed.
 - One Factory process per database. Projects can be added and edited, but not deleted, from the UI.
-- Approved development supports Flutter projects only, one run at a time, and leaves the changes uncommitted.
-  Commits, pull requests, proposal comments, Project updates and deployment are intentionally not implemented.
-  Approval checks run inside the web request (one Issue, or at most 20 Issues within about a minute for the batch).
+- Approved development supports Flutter projects only, one run at a time. Pull requests start at the run's base
+  commit (use *Update branch* on GitHub if `dev` moved), are not signed (*Verified*), and their status is refreshed
+  by hand. Proposal comments, Project updates, merges and deployments are intentionally not done by the Factory.
+  Approval checks and pull requests run inside the web request (one Issue, at most 20 Issues within about a
+  minute for the approval batch, `FACTORY_PR_TIMEOUT_SECONDS` for a pull request).
 
 ## Roadmap
 
-1. **v0.2** (in progress): ~~read-only Evidence Check and GitHub Project status~~ (Slice 6), ~~read-only approval
-   gate (verified actor + exact proposal version)~~ (Slice 7), ~~approved development with GitHub Copilot CLI in an
-   isolated worktree~~ (Slice 8, local only).
-2. **Slice 9**: commit the approved change and open the pull request to `dev` with a separate bot identity.
-3. Persistent queue, better duplicate retrieval, prompt versions measured with the regression harness, and
-   additional LLM providers.
+1. ~~**v0.2**: read-only Evidence Check and GitHub Project status (Slice 6), read-only approval gate (verified actor +
+   exact proposal version) (Slice 7)~~.
+2. ~~**v0.3 (MVP)**: approved development with GitHub Copilot CLI in an isolated worktree (Slice 8) and the pull
+   request to `dev` with a GitHub App bot identity (Slice 9)~~.
+3. Persistent queue, better duplicate retrieval, prompt versions measured with the regression harness, signed
+   commits, webhooks for pull request status, and additional LLM providers.

@@ -208,6 +208,7 @@ def test_worktrees_must_be_under_the_workspaces_folder(tmp_path):
     ["-C", "wt", "diff", "--no-index", "--binary", "--", "/dev/null", "lib/new.dart"],
     ["-C", "wt", "rev-parse", "--abbrev-ref", "HEAD"],
     ["-C", "repo", "branch", "-D", "factory/issue-1-abcdef12"],
+    ["-C", "repo", "worktree", "prune"],
 ])
 def test_git_guard_allows_the_factory_commands(args):
     ensure_allowed_git(args)
@@ -216,7 +217,8 @@ def test_git_guard_allows_the_factory_commands(args):
 @pytest.mark.parametrize("args", [
     ["commit", "-m", "x"], ["-C", "wt", "push", "origin", "HEAD"], ["tag", "v1"], ["merge", "dev"], ["rebase", "dev"],
     ["reset", "--hard"], ["checkout", "main"], ["config", "user.name", "x"], ["remote", "set-url", "origin", "x"],
-    ["add", "-A"], ["worktree", "prune"], ["worktree", "lock", "wt"], ["branch", "-D", "main"], ["branch", "factory/x"],
+    ["add", "-A"], ["worktree", "prune", "--expire=now"], ["worktree", "lock", "wt"], ["branch", "-D", "main"],
+    ["branch", "factory/x"],
     ["-c", "alias.x=!sh", "status"], ["-c", "core.sshCommand=evil", "fetch", "origin"],
     ["fetch", "--upload-pack=evil", "origin"], ["clone", "-u", "evil", "url", "dir"],
     ["clone", "--config", "core.hooksPath=evil", "--", "url", "dir"], ["clone", "-c", "core.hooksPath=x", "url", "d"],
@@ -566,7 +568,7 @@ def test_approved_development_end_to_end(dev_app, fake_github, settings, origin)
 
     page = client.get(f"/executions/{run.id}").get_data(as_text=True)
     text = visible_text(page)
-    for expected in ("Ready for your review", "Discard workspace", "Open pull request", "Coming later", "Visual check",
+    for expected in ("Ready for your review", "Discard workspace", "Open pull request", "Visual check",
                      "flutter run -d web-server --web-port 8080 --release", "1.5", "lib/main.dart",
                      "test/main_test.dart", "Agent's final summary", "Changed the files. Tests pass.",
                      f"factory/issue-84-{ref.approval_hash[:8]}", "All passed", "Unified diff against"):
@@ -590,7 +592,7 @@ def test_approved_development_end_to_end(dev_app, fake_github, settings, origin)
     assert (Path(record.run_dir) / "diff.patch").read_bytes() == patch  # artifacts are kept
     assert svc(dev_app).development.record(run.id).workspace_state == "discarded"
     again = client.post(f"/executions/{run.id}/discard", data={"csrf_token": set_csrf(client)}, follow_redirects=True)
-    assert "has no workspace to discard" in again.get_data(as_text=True)
+    assert f"The workspace of execution #{run.id} was already discarded." in again.get_data(as_text=True)
 
 
 @pytest.mark.local_processes("git")

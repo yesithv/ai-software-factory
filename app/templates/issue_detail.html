@@ -2,6 +2,7 @@
 {% import "partials/_analysis.html" as analysis with context %}
 {% import "partials/_evidence.html" as evidence_ui with context %}
 {% import "partials/_approval.html" as approval_ui with context %}
+{% import "partials/_pull_request.html" as pr_ui with context %}
 {% block title %}Issue #{{ number }}{% endblock %}
 {% block content %}
 <nav class="breadcrumb" aria-label="Breadcrumb"><a href="{{ url_for('issues.index') }}">Issues</a> <span aria-hidden="true">/</span> <span>#{{ number }}</span></nav>
@@ -69,6 +70,8 @@
 
   <div class="analysis-column">
     {% if proposal and approval %}{{ approval_ui.approval_card(issue, approval, development) }}{% endif %}
+
+    {% if pull_request %}{{ pr_ui.pull_request_card(pull_request, project, url_for('issues.detail', number=issue.number), "issue-pull-request-heading") }}{% endif %}
 
     {{ analysis.analysis_panel(issue, proposal, outdated, model, active_run, queue_position, evidence, approval) }}
 

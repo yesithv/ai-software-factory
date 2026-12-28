@@ -22,7 +22,7 @@
 <div class="page-header">
   <div>
     <h1>{% if project %}Edit {{ project.name }}{% else %}Add project{% endif %}</h1>
-    <p class="page-subtitle">Projects are configuration only. The Factory reads issues from the repository and never writes to it.</p>
+    <p class="page-subtitle">Projects are configuration only. The Factory reads issues from the repository and writes to it only to open a pull request you confirm.</p>
   </div>
 </div>
 
@@ -55,6 +55,7 @@
     {{ field("stable_branch", "Stable branch", "The protected release branch. The Factory never merges into it.", required=True, attrs='spellcheck="false"') }}
     {{ field("max_batch_size", "Maximum batch size", "How many issues one batch analysis may include (1 to %d)."|format(max_batch), type="number", required=True, attrs='min="1" max="%d" step="1"'|format(max_batch)) }}
     {{ field("github_project_url", "GitHub Project URL", "Optional link to the project board, for example https://github.com/users/you/projects/1.", type="url", attrs='spellcheck="false"') }}
+    {{ field("dev_site_url", "Dev site URL", "Optional. Shown after a pull request is merged into the development branch, for example https://you.github.io/repository/dev/.", type="url", attrs='spellcheck="false" maxlength="300"') }}
   </div>
   {{ field("description", "Description", "Optional. Up to 500 characters.", type="textarea", attrs='maxlength="500"') }}
   <div class="form-actions">

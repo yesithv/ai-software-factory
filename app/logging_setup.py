@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import sys
+import threading
 from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -14,21 +15,37 @@ CONTEXT_FIELDS = ("run_id", "project", "issue", "provider", "model", "stage", "c
                   "error_class", "error_code")
 
 _TOKEN_PATTERNS = [
+    re.compile(r"-----BEGIN [A-Z ]*-----[\s\S]*?(?:-----END [A-Z ]*-----|\Z)"),
     re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
+    re.compile(r"ghs_[A-Za-z0-9_]*"),
     re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+"),  # JSON Web Tokens (App JWTs)
     re.compile(r"(?i)\b(bearer|token)\s+[A-Za-z0-9_\-.]{20,}"),
+    re.compile(r"(?i)\bbearer\s+\S+"),
+    re.compile(r"(?i)\bbasic\s+[A-Za-z0-9+/]{16,}={0,2}"),
 ]
 
 _secrets: set[str] = set()
+_secrets_lock = threading.Lock()  # tokens are added and removed at runtime while other threads log
 
 
 def register_secret(value: str | None) -> None:
     if value and len(value) >= 8:
-        _secrets.add(value)
+        with _secrets_lock:
+            _secrets.add(value)
+
+
+def forget_secret(value: str | None) -> None:
+    """Drop a short-lived secret (for example an installation token) once it is no longer used."""
+    if value:
+        with _secrets_lock:
+            _secrets.discard(value)
 
 
 def redact(text: str) -> str:
-    for secret in _secrets:
+    with _secrets_lock:
+        secrets = tuple(_secrets)
+    for secret in secrets:
         text = text.replace(secret, "[REDACTED]")
     for pattern in _TOKEN_PATTERNS:
         text = pattern.sub("[REDACTED]", text)

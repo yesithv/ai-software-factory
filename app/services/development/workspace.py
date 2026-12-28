@@ -9,16 +9,30 @@ Layout:
 from __future__ import annotations
 
 import hashlib
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Literal
 
 from ...config import PROJECT_ROOT, is_within
 from ...domain.errors import PolicyViolation
+from ...logging_setup import get_logger
 from ...schemas.development import ChangedFile
 from .git import GitClient, GitError
 
+log = get_logger("development.workspace")
+
 NO_INDEX_NULL = "/dev/null"
+# Shown instead of git's own error when a worktree cannot be removed (the raw error goes to the log only).
+WORKSPACE_IN_USE_MESSAGE = (
+    "Windows could not delete the workspace folder because a program is using it (for example a terminal running "
+    "flutter run, or a terminal whose current folder is inside the workspace). Close it and click Discard workspace "
+    "again.")
+DiscardOutcome = Literal["removed", "pruned"]
+
+
+class WorkspaceInUse(GitError):
+    default_code = "WORKSPACE_IN_USE"
 
 
 def github_clone_url(repository: str) -> str:
@@ -107,6 +121,14 @@ class WorkspaceManager:
         self._factory_root = factory_root
         self._clone_url = clone_url
 
+    @property
+    def git(self) -> GitClient:
+        return self._git
+
+    def push_url(self, repository: str) -> str:
+        """Where a pull request branch is pushed: the same repository the managed clone reads."""
+        return self._clone_url(repository)
+
     # ------------------------------------------------------------------ paths
 
     def validation_error(self) -> str | None:
@@ -131,6 +153,10 @@ class WorkspaceManager:
     def worktree_dir(self, repository: str, issue_number: int, run_id: int) -> Path:
         return self.repo_folder(repository) / "wt" / f"i{issue_number}-r{run_id}"
 
+    def publish_worktree_dir(self, repository: str, issue_number: int, run_id: int) -> Path:
+        """The temporary worktree in which a pull request rebuilds a development run's change (Slice 9)."""
+        return self.repo_folder(repository) / "wt" / f"i{issue_number}-r{run_id}-pr"
+
     def run_dir(self, run_id: int) -> Path:
         return self.root / "runs" / f"r{run_id}"
 
@@ -145,8 +171,9 @@ class WorkspaceManager:
 
     # ------------------------------------------------------------------ prepare and discard
 
-    def prepare(self, repository: str, base_branch: str, issue_number: int, run_id: int, approval_hash: str,
-                progress: Callable[[str], None] = lambda _message: None) -> PreparedWorkspace:
+    def ensure_clone(self, repository: str, progress: Callable[[str], None] = lambda _message: None,
+                     timeout_s: float | None = None) -> Path:
+        """The managed clone (anonymous HTTPS, cloned once)."""
         problem = self.validation_error()
         if problem:
             raise GitError(problem, code="DEVELOPMENT_NOT_READY")
@@ -157,12 +184,28 @@ class WorkspaceManager:
                 raise GitError(f"{clone} exists but is not a git clone. Move it aside and start again.")
             progress("Cloning the repository (first run only)")
             self._git.run(["-c", "credential.helper=", "clone", "--config", "core.longpaths=true", "--",
-                           self._clone_url(repository), str(clone)], cwd=clone.parent, timeout_s=1800)
-        progress(f"Fetching origin/{base_branch}")
-        self._git.run(["-C", str(clone), "-c", "credential.helper=", "fetch", "origin", base_branch], cwd=clone)
+                           self._clone_url(repository), str(clone)], cwd=clone.parent, timeout_s=timeout_s or 1800)
+        return clone
+
+    def fetch(self, clone: Path, base_branch: str, timeout_s: float | None = None) -> str:
+        """`git fetch origin <base_branch>` (anonymous); returns the SHA of origin/<base_branch>."""
+        self._git.run(["-C", str(clone), "-c", "credential.helper=", "fetch", "origin", base_branch], cwd=clone,
+                      timeout_s=timeout_s)
         base_sha = self._git.rev_parse(clone, "--verify", "--quiet", f"refs/remotes/origin/{base_branch}^{{commit}}")
         if not base_sha:
-            raise GitError(f"origin/{base_branch} was not found in {repository}.")
+            raise GitError(f"origin/{base_branch} was not found.")
+        return base_sha
+
+    def prepare(self, repository: str, base_branch: str, issue_number: int, run_id: int, approval_hash: str,
+                progress: Callable[[str], None] = lambda _message: None) -> PreparedWorkspace:
+        clone = self.ensure_clone(repository, progress)
+        progress(f"Fetching origin/{base_branch}")
+        try:
+            base_sha = self.fetch(clone, base_branch)
+        except GitError as exc:
+            if exc.message.startswith("origin/"):
+                raise GitError(f"origin/{base_branch} was not found in {repository}.") from exc
+            raise
         worktree = self.ensure_worktree_path(repository, self.worktree_dir(repository, issue_number, run_id))
         if worktree.exists():
             raise GitError(f"The worktree folder {worktree} already exists.")
@@ -178,15 +221,48 @@ class WorkspaceManager:
             raise GitError(f"The new worktree is at {head[:12]} instead of {base_sha[:12]}.")
         return PreparedWorkspace(clone=clone, worktree=worktree, branch=branch, base_sha=base_sha)
 
-    def discard(self, repository: str, worktree: Path, branch: str | None) -> None:
-        """Remove a run's worktree and its local branch. The run's artifacts are kept."""
+    def discard(self, repository: str, worktree: Path, branch: str | None) -> DiscardOutcome:
+        """Remove a run's worktree and its local branch; the run's artifacts are kept. Idempotent: when the folder is
+        missing or is no longer a valid worktree (for example after a removal that Windows interrupted), the leftover
+        folder is deleted when possible, `git worktree prune` forgets it and the branch is deleted."""
         worktree = self.ensure_worktree_path(repository, worktree)
         clone = self.clone_dir(repository)
         if not (clone / ".git").exists():
-            raise GitError(f"The managed clone {clone} is missing, so the worktree cannot be removed with git.")
-        self._git.run(["-C", str(clone), "worktree", "remove", "--force", str(worktree)], cwd=clone)
+            shutil.rmtree(worktree, ignore_errors=True)
+            return "pruned"
+        outcome: DiscardOutcome
+        if self.is_worktree(worktree):
+            try:
+                self._git.run(["-C", str(clone), "worktree", "remove", "--force", str(worktree)], cwd=clone)
+            except GitError as exc:
+                log.warning("git worktree remove failed: %s", exc.message)
+                raise WorkspaceInUse(WORKSPACE_IN_USE_MESSAGE) from exc
+            outcome = "removed"
+        else:
+            if worktree.exists():
+                shutil.rmtree(worktree, ignore_errors=True)
+            self.prune(repository)
+            outcome = "pruned"
         if branch and self._git.branch_exists(clone, branch):
             self._git.run(["-C", str(clone), "branch", "-D", branch], cwd=clone)
+        return outcome
+
+    def is_worktree(self, worktree: Path) -> bool:
+        """True when the folder is a working git worktree whose top level is the folder itself."""
+        if not (worktree / ".git").is_file():
+            return False
+        result = self._git.run(["-C", str(worktree), "rev-parse", "--show-toplevel"], cwd=worktree, check=False)
+        if not result.ok or not result.stdout.strip():
+            return False
+        try:
+            return Path(result.stdout.strip()).resolve() == worktree.resolve()
+        except OSError:
+            return False
+
+    def prune(self, repository: str) -> None:
+        clone = self.clone_dir(repository)
+        if (clone / ".git").exists():
+            self._git.run(["-C", str(clone), "worktree", "prune"], cwd=clone)
 
     # ------------------------------------------------------------------ result
 

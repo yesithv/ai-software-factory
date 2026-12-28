@@ -1,7 +1,7 @@
 """GitHub ports.
 
-The Factory only reads from GitHub. Write operations (proposal comments, project field updates) are
-planned for later slices behind a separate, explicitly confirmed workflow; no writer adapter exists yet.
+`GitHubReader` and its extensions only read (GET/HEAD). `GitHubWriter` (Slice 9) is the only write path: a GitHub
+App that mints a short-lived installation token and opens one pull request, after the owner's confirm click.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from typing import Protocol
 from ..schemas.approval import IssueComment
 from ..schemas.evidence import GitHubItem, SearchResult, TimelineLinks
 from ..schemas.issue import GitHubStatus, IssueListResult, IssueSnapshot
+from ..schemas.pull_request import AppInstallation, CheckRun, PullRequestInfo
 
 
 class GitHubReader(Protocol):
@@ -45,11 +46,28 @@ class ApprovalReader(GitHubReader, Protocol):
     def list_issue_comments(self, repository: str, number: int) -> list[IssueComment]: ...
 
 
+class PullRequestReader(GitHubReader, Protocol):
+    """Read-only views of pull requests, branches and check runs (Slice 9)."""
+
+    def find_pull_requests(self, repository: str, head_owner: str, branch: str) -> list[PullRequestInfo]: ...
+
+    def get_pull_request(self, repository: str, number: int) -> PullRequestInfo: ...
+
+    def branch_exists(self, repository: str, branch: str) -> bool: ...
+
+    def check_runs(self, repository: str, sha: str) -> list[CheckRun]: ...
+
+
 class GitHubWriter(Protocol):
-    """Planned for v0.2 (not implemented in v0.1).
+    """The GitHub App writer. Its HTTP allowlist is exactly: discovery GETs, POST access_tokens, POST pulls.
+    Merges, reviews, comments, labels, Project changes, PATCH, PUT and DELETE are impossible by construction."""
 
-    Every write will require an explicit user confirmation in the UI, an idempotency marker and,
-    for approvals, verification of the authenticated actor and the exact proposal version.
-    """
+    @property
+    def configured(self) -> bool: ...
 
-    def publish_proposal_comment(self, repository: str, number: int, body: str, idempotency_key: str) -> str: ...
+    def discover(self, repository: str) -> AppInstallation: ...
+
+    def mint_token(self, installation: AppInstallation, repository: str) -> str: ...
+
+    def create_pull_request(self, repository: str, token: str, *, head: str, base: str, title: str,
+                            body: str) -> PullRequestInfo: ...

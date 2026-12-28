@@ -27,9 +27,29 @@ def _render(board_values: dict[str, str] | None = None, board_errors: dict[str, 
     search_rate = settings.github_search_max_per_minute or (
         SEARCH_PER_MINUTE_TOKEN if settings.github_token_configured else SEARCH_PER_MINUTE_ANONYMOUS)
     readiness = svc.development.readiness(project) if project is not None else None
+    pr_readiness = svc.pull_requests.readiness.last(project) if project is not None else None
     return render_template("settings.html", settings=settings, project=project, database_location=svc.db.location,
                            worker=svc.worker, board_values=board_values or {}, board_errors=board_errors or {},
-                           search_rate=search_rate, readiness=readiness), status
+                           search_rate=search_rate, readiness=readiness, pr_readiness=pr_readiness,
+                           pr_config_problem=svc.pull_requests.readiness.config_problem()), status
+
+
+@bp.post("/check-pull-requests")
+def check_pull_requests():
+    """Read the GitHub App and its installation (GET requests with the App JWT; nothing is written, no token)."""
+    project = active_project()
+    if project is None:
+        flash("Add a project before checking pull request readiness.", "error")
+        return redirect(url_for("projects.index"))
+    readiness = services().pull_requests.readiness.check(project)
+    if not readiness.ok:
+        flash(f"Not ready to open pull requests. {readiness.reason}", "error")
+    elif readiness.warnings:
+        flash(f"Ready to open pull requests as {readiness.installation.bot_login}, with "
+              f"{len(readiness.warnings)} warning{'' if len(readiness.warnings) == 1 else 's'}.", "warning")
+    else:
+        flash(f"Ready to open pull requests as {readiness.installation.bot_login}.", "success")
+    return redirect(url_for("settings.index", _anchor="pull-request-settings"))
 
 
 @bp.post("/test-development")

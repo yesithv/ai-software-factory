@@ -15,7 +15,7 @@ from .security import init_security, load_or_create_secret_key
 from .services.project_status_service import ProjectReader
 from .templating import register_template_helpers
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 log = get_logger("app")
 
@@ -36,7 +36,7 @@ def create_app(
     project_reader: ProjectReader | None = None,
     **development_overrides,
 ) -> Flask:
-    """`development_overrides` (process_runner, image_transport, clone_url, is_alive) are for tests."""
+    """`development_overrides` (process_runner, image_transport, clone_url, is_alive, github_writer) are for tests."""
     if settings is None:
         load_dotenv(PROJECT_ROOT / ".env", override=False)
         settings = load_settings()

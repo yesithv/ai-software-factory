@@ -50,6 +50,8 @@ Windows, PowerShell, Python 3.13, Ollama `llama3.2:latest` on CPU (live model ru
   `@pytest.mark.local_processes("git")`; the `app` fixture injects the scripted `FakeProcessRunner`.
 - Copilot CLI 1.0.129 rejects `--max-ai-credits` below 30 (`FACTORY_CODING_MAX_AI_CREDITS` accepts 30–1000). The prompt
   goes through stdin; the opt-in live smoke test (`FACTORY_LIVE_COPILOT=1`) confirmed it, also with `--disallow-temp-dir`.
+- The owner's global git config sets `safe.bareRepository=explicit`: tests that read a local bare repository must pass
+  `--git-dir=<bare>` (see `bare_git` in `tests/test_pull_request.py`); pushing to it by absolute path works.
 
 ## End-of-slice summary (max 15 lines)
 

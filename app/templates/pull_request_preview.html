@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Pull request preview · Execution #{{ run.id }}{% endblock %}
+{% block content %}
+{% set record = plan.record %}
+{% set installation = plan.installation %}
+{% set content = plan.content %}
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="{{ url_for('runs.index') }}">Executions</a> <span aria-hidden="true">/</span> <a href="{{ url_for('runs.detail', run_id=run.id) }}">#{{ run.id }}</a> <span aria-hidden="true">/</span> <span>Pull request preview</span></nav>
+<div class="page-header">
+  <div>
+    <h1>Open a pull request</h1>
+    <p class="page-subtitle">Execution #{{ run.id }} for <span class="issue-number">#{{ run.issue_number }}</span> {{ run.issue_title or "" }} in {{ project.name }}. Review everything below; nothing has been written to GitHub yet.</p>
+  </div>
+</div>
+
+<section class="card" aria-labelledby="writes-heading">
+  <div class="card-header"><h2 id="writes-heading">GitHub writes on confirm</h2>{{ ui.badge("Exactly 2 writes", "warning") }}</div>
+  <ol class="pr-writes">
+    <li>Push branch <code>{{ plan.branch }}</code></li>
+    <li>Open a pull request to <code>{{ record.base_branch }}</code></li>
+  </ol>
+  <p class="muted small">Before the push the Factory mints a short-lived installation token for {{ project.repository }} only (Contents and Pull requests). It never merges, approves, reviews, comments, labels, closes the Issue or touches <code>{{ record.base_branch }}</code> or <code>{{ project.stable_branch }}</code> directly, and never pushes with --force.</p>
+  {% if plan.warnings %}
+  <div class="banner banner-warning" role="status">
+    {{ ui.icon("alert") }}
+    <div><p><strong>Pull request readiness warnings</strong></p><ul class="plain-list">{% for item in plan.warnings %}<li>{{ item }}</li>{% endfor %}</ul></div>
+  </div>
+  {% endif %}
+</section>
+
+<div class="grid grid-2">
+  <section class="card" aria-labelledby="identity-heading">
+    <div class="card-header"><h2 id="identity-heading">Branches and identity</h2></div>
+    <dl class="meta-list">
+      <div><dt>Repository</dt><dd>{{ ui.external_link(project.repository_url, project.repository) }}</dd></div>
+      <div><dt>Base branch</dt><dd><code>{{ record.base_branch }}</code></dd></div>
+      <div><dt>Head branch</dt><dd><code>{{ plan.branch }}</code> <span class="muted small">new on GitHub</span></dd></div>
+      <div><dt>Base commit</dt><dd><code class="hash" title="{{ record.base_sha }}">{{ (record.base_sha or "")[:12] }}</code> <span class="muted small">the run's base; if {{ record.base_branch }} moved, use Update branch on GitHub</span></dd></div>
+      <div><dt>Bot identity</dt><dd><code>{{ installation.bot_login }}</code> <span class="muted small cell-sub"><code>{{ installation.bot_email }}</code></span></dd></div>
+      <div><dt>Approval hash</dt><dd><code class="hash">{{ record.approval_hash }}</code> {{ ui.badge("Verified on GitHub just now", "success") }}</dd></div>
+      <div><dt>Diff SHA-256</dt><dd><code class="hash" title="{{ record.diff_sha256 }}">{{ record.diff_sha256[:16] }}…</code> <span class="muted small">checked against diff.patch</span></dd></div>
+    </dl>
+  </section>
+
+  <section class="card" aria-labelledby="files-heading">
+    <div class="card-header"><h2 id="files-heading">Changed files</h2><span class="muted small">{{ record.changed_files|length }} file{{ "" if record.changed_files|length == 1 else "s" }} · +{{ record.lines_added }} −{{ record.lines_removed }}</span></div>
+    <ul class="changed-files">
+      {% for item in record.changed_files %}
+      <li><code class="path">{{ item.path }}</code> <span class="muted small">{{ item.status_label }}</span> {% if item.added is not none %}<span class="diff-count-add">+{{ item.added }}</span> <span class="diff-count-del">−{{ item.removed or 0 }}</span>{% else %}<span class="muted small">binary</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+
+<section class="card" aria-labelledby="title-heading">
+  <div class="card-header"><h2 id="title-heading">Title and description</h2>{% if content.truncated %}{{ ui.badge("Description truncated", "warning") }}{% endif %}</div>
+  <p class="pr-title"><strong>{{ content.title }}</strong></p>
+  <pre class="raw-output pr-body">{{ content.body }}</pre>
+  <details class="help">
+    <summary>Commit message</summary>
+    <pre class="raw-output">{{ content.commit_message }}</pre>
+  </details>
+</section>
+
+<section class="card" aria-labelledby="confirm-heading">
+  <h2 id="confirm-heading">Confirm</h2>
+  <form method="post" action="{{ url_for('runs.pull_request_open', run_id=run.id) }}" class="card-actions" data-disable-on-submit>
+    {{ ui.csrf_field() }}
+    <input type="hidden" name="diff_sha256" value="{{ record.diff_sha256 }}">
+    <button class="btn btn-primary btn-wrap" type="submit" data-busy-text="Pushing the branch and opening the pull request…">Push branch and open pull request</button>
+    <a class="btn btn-ghost" href="{{ url_for('runs.detail', run_id=run.id) }}">Cancel</a>
+  </form>
+  <p class="muted small">The Factory checks everything again before it writes and stops after {{ timeout_s }} seconds (<code>FACTORY_PR_TIMEOUT_SECONDS</code>). A second click returns the same pull request; it never opens a second one.</p>
+</section>
+{% endblock %}

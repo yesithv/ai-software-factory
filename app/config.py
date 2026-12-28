@@ -21,6 +21,8 @@ DEFAULT_APPROVER_LOGIN = "yesithv"
 HARD_MAX_BATCH_SIZE = 20
 GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
 MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$")
+# GitHub App client IDs look like "Iv23li..." (older Apps: "Iv1.<hex>"). Never a secret, but validated for typos.
+APP_CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9.]{8,64}$")
 # Copilot CLI 1.0.129 rejects --max-ai-credits below 30 ("Use at least 30 AI credits").
 MIN_AI_CREDITS = 30
 
@@ -128,6 +130,11 @@ class Settings:
     check_timeout_s: int = 900
     check_build_web: bool = False
 
+    # Pull requests (Slice 9): a GitHub App is the only identity that writes (one branch push and one pull request).
+    github_app_client_id: str | None = None
+    github_app_private_key_path: Path | None = None
+    pr_timeout_s: int = 180
+
     queue_capacity: int = 50
     start_worker: bool = True
     testing: bool = False
@@ -177,6 +184,8 @@ class Settings:
             raise ConfigError("FACTORY_CODING_AGENT_CMD must be the Copilot CLI executable name or path.")
         if self.coding_model is not None and not MODEL_NAME_RE.match(self.coding_model):
             raise ConfigError(f"FACTORY_CODING_MODEL must be a model name such as gpt-5; got {self.coding_model!r}.")
+        if self.github_app_client_id is not None and not APP_CLIENT_ID_RE.match(self.github_app_client_id):
+            raise ConfigError("FACTORY_GITHUB_APP_CLIENT_ID must be the App's client ID (for example Iv23li...).")
         return self
 
 
@@ -221,6 +230,9 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         coding_max_attempts=_env_int(env, "FACTORY_CODING_MAX_ATTEMPTS", 2, 1, 5),
         check_timeout_s=_env_int(env, "FACTORY_CHECK_TIMEOUT_SECONDS", 900, 30, 7200),
         check_build_web=_env_bool(env, "FACTORY_CHECK_BUILD_WEB", False),
+        github_app_client_id=_env_str(env, "FACTORY_GITHUB_APP_CLIENT_ID"),
+        github_app_private_key_path=Path(key) if (key := _env_str(env, "FACTORY_GITHUB_APP_PRIVATE_KEY_PATH")) else None,
+        pr_timeout_s=_env_int(env, "FACTORY_PR_TIMEOUT_SECONDS", 180, 30, 1800),
         queue_capacity=_env_int(env, "FACTORY_QUEUE_CAPACITY", 50, 1, 500),
     )
     return settings.validate()

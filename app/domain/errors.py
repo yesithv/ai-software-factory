@@ -112,6 +112,34 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
         "Check your internet connection and that the repository and its development branch exist. Close programs "
         "that use the workspace folder (for example a running flutter run), then try again.",
     ),
+    "WORKSPACE_IN_USE": ErrorInfo(
+        "The workspace folder is in use",
+        "Close the program that uses the folder (a terminal running flutter run, or a terminal whose current folder "
+        "is inside the workspace), then click Discard workspace again. The run's logs, transcript and diff are kept.",
+    ),
+    "PULL_REQUEST_NOT_READY": ErrorInfo(
+        "Pull requests are not ready",
+        "Open Settings → Pull request readiness and click Check. Set FACTORY_GITHUB_APP_CLIENT_ID and "
+        "FACTORY_GITHUB_APP_PRIVATE_KEY_PATH in .env (the key must be outside the Factory repository and the "
+        "workspaces folder), install the GitHub App on the repository with Contents and Pull requests set to Read "
+        "and write, then restart the Factory.",
+    ),
+    "PULL_REQUEST_REFUSED": ErrorInfo(
+        "The pull request cannot be opened",
+        "Nothing was pushed. Fix the reason shown above (for example approve the current proposal again, or start a "
+        "new development run), then open the pull request again.",
+    ),
+    "PULL_REQUEST_FAILED": ErrorInfo(
+        "The pull request could not be opened",
+        "Read the message above. If the branch was already pushed, open the pull request on GitHub yourself, or "
+        "delete the branch on GitHub and try again. The Factory never pushes with --force.",
+    ),
+    "GITHUB_APP_AUTH_FAILED": ErrorInfo(
+        "GitHub rejected the App credentials",
+        "Check FACTORY_GITHUB_APP_CLIENT_ID and that FACTORY_GITHUB_APP_PRIVATE_KEY_PATH points to a current private "
+        "key of that App (generate a new one in the App settings if needed), then restart the Factory. Check that "
+        "this PC's clock is correct.",
+    ),
     "ISSUE_CHANGED": ErrorInfo(
         "The Issue changed after the approval",
         "The Issue was edited or closed, so the approved proposal no longer matches it. Analyze the Issue again and "
@@ -183,6 +211,12 @@ class DevelopmentError(FactoryError):
     default_code = "INTERNAL_ERROR"
 
 
+class PullRequestError(FactoryError):
+    """A pull request cannot be opened (a refused precondition) or its publication failed."""
+
+    default_code = "PULL_REQUEST_FAILED"
+
+
 class InvalidModelOutput(LLMError):
     """The model answered, but not with a schema-valid analysis. Keeps the raw output for debugging."""
 
@@ -200,3 +234,7 @@ class PolicyViolation(RuntimeError):
 
 class ReadOnlyViolation(PolicyViolation):
     """Raised if any code path attempts a GitHub write operation (forbidden in v0.1)."""
+
+
+class WriteNotAllowed(PolicyViolation):
+    """Raised when the GitHub App writer is asked for a request outside its write allowlist (Slice 9)."""

@@ -57,7 +57,10 @@ STATE_LABELS = {
 KIND_ANALYSIS = "issue_analysis"
 KIND_EVIDENCE = "evidence_check"
 KIND_DEVELOPMENT = "development"
-KIND_LABELS = {KIND_ANALYSIS: "Issue analysis", KIND_EVIDENCE: "Evidence check", KIND_DEVELOPMENT: "Development"}
+# Slice 9: pushing a development run's change as a branch and opening one pull request with the GitHub App.
+KIND_PULL_REQUEST = "pull_request"
+KIND_LABELS = {KIND_ANALYSIS: "Issue analysis", KIND_EVIDENCE: "Evidence check", KIND_DEVELOPMENT: "Development",
+               KIND_PULL_REQUEST: "Pull request"}
 
 
 class InvalidTransition(RuntimeError):

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "partials/_pull_request.html" as pr_ui with context %}
 {% block title %}Execution #{{ run.id }}{% endblock %}
 
 {% macro issue_link(label, kind="btn-secondary") -%}
@@ -57,7 +58,11 @@
 {% elif run.state.value == "succeeded" %}
 <div class="banner banner-success" role="status">
   {{ ui.icon("check") }}
-  <p><strong>Ready for your review.</strong> The project checks passed when the Factory ran them itself. The changes are left uncommitted in the worktree; nothing was pushed or published.</p>
+  {% if pull_request %}
+  <p><strong>Published for review.</strong> The change was pushed as <code>{{ pull_request.branch }}</code> and is in <a href="#pull-request">pull request #{{ pull_request.number }}</a> to <code>{{ pull_request.base_branch }}</code>. Review and merge it on GitHub; the Factory never merges.</p>
+  {% else %}
+  <p><strong>Ready for your review.</strong> The project checks passed when the Factory ran them itself. The changes are left uncommitted in the worktree; nothing was pushed or published until you open the pull request below.</p>
+  {% endif %}
 </div>
 {% endif %}
 
@@ -110,8 +115,6 @@
         <button class="btn btn-secondary" type="submit" data-busy-text="Removing the worktree…">Discard workspace</button>
       </form>
       {% endif %}
-      <button type="button" class="btn btn-primary" disabled aria-disabled="true" aria-describedby="open-pr-later">Open pull request</button>
-      <span id="open-pr-later">{{ ui.badge("Coming later", "neutral", "Opening the pull request with a separate bot identity comes in a later slice") }}</span>
     </div>
     {% if record.has_workspace %}<p class="muted small">Discard workspace removes the worktree and its local branch. Logs, transcript and diff are kept.</p>{% endif %}
   </section>
@@ -132,6 +135,36 @@
   </section>
 </div>
 
+{% if not run.is_active %}
+<div id="pull-request" class="pull-request-section">
+{% if pull_request %}
+  {{ pr_ui.pull_request_card(pull_request, project, url_for('runs.detail', run_id=run.id, _anchor='pull-request')) }}
+{% else %}
+<section class="card" aria-labelledby="open-pr-heading">
+  <div class="card-header"><h2 id="open-pr-heading">Pull request</h2>{{ ui.badge("Not opened", "neutral") }}</div>
+  {% if pr_failed_run %}
+  {{ ui.error_panel(pr_failed_run.failure, "The last attempt to open the pull request failed (execution #%d)"|format(pr_failed_run.id)) }}
+  {% endif %}
+  <p class="small">The Factory rebuilds this run's stored <code>diff.patch</code> on its base commit, commits it as the GitHub App's bot, pushes only the branch <code>{{ record.branch or "factory/…" }}</code> and opens a pull request to <code>{{ record.base_branch }}</code> with <code>Refs #{{ run.issue_number }}</code>. You review the exact writes before anything happens. The Factory never merges.</p>
+  <div class="card-actions">
+    {% if pr_blocker %}
+    <button type="button" class="btn btn-primary" disabled aria-disabled="true" aria-describedby="open-pr-blocked">Open pull request</button>
+    {% else %}
+    <a class="btn btn-primary" href="{{ url_for('runs.pull_request_preview', run_id=run.id) }}">Open pull request</a>
+    <span class="muted small">Checks the approval and the App on GitHub (read-only) and shows a preview.</span>
+    {% endif %}
+  </div>
+  {% if pr_blocker %}
+  <div class="banner banner-warning" role="status" id="open-pr-blocked">
+    {{ ui.icon("alert") }}
+    <p>{{ pr_blocker }}</p>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+</div>
+{% endif %}
+
 {% if record.has_workspace and record.worktree_path and profile and profile.preview_commands %}
 <section class="card visual-check" aria-labelledby="visual-heading">
   <h2 id="visual-heading">Visual check</h2>
@@ -139,6 +172,7 @@
   <pre class="command-block"><code>cd "{{ record.worktree_path }}"
 {% for command in profile.preview_commands %}{{ command }}{% if not loop.last %}
 {% endif %}{% endfor %}</code></pre>
+  <p class="small">When you finish, press <kbd>q</kbd> in that terminal and close it before Discard workspace.</p>
 </section>
 {% endif %}
 

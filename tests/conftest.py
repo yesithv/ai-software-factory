@@ -24,6 +24,7 @@ from app.schemas.approval import IssueComment
 from app.schemas.evidence import GitHubItem, SearchResult, TimelineLinks
 from app.schemas.issue import GitHubStatus, IssueListResult, IssueSnapshot, RateLimitInfo
 from app.schemas.project_status import ProjectBoard, ProjectFieldInfo, ProjectInfo, ProjectItemStatus, TokenInfo
+from app.schemas.pull_request import CheckRun, PullRequestInfo
 from app.services.development import process as process_module
 from app.services.development.process import ProcessResult
 from app.services.evidence import normalize
@@ -91,7 +92,7 @@ class FakeGitHubReader:
 
     # Every call name recorded in `calls`; all of them are reads.
     READ_CALLS = frozenset({"get", "list", "status", "search", "timeline", "commit_pulls", "item", "token_info",
-                            "comments"})
+                            "comments", "pulls", "pull", "branch", "check_runs"})
 
     provider_name = "fake-github"
 
@@ -110,6 +111,11 @@ class FakeGitHubReader:
         # Approval Gate: Issue comments by Issue number, and an error to raise when they are read.
         self.comments: dict[int, list[IssueComment]] = {}
         self.comments_error: FactoryError | None = None
+        # Pull requests (Slice 9): pull requests by "owner:branch", by number, branches on GitHub, check runs by SHA.
+        self.pull_requests: dict[str, list[PullRequestInfo]] = {}
+        self.pulls_by_number: dict[int, PullRequestInfo] = {}
+        self.remote_branches: set[str] = set()
+        self.check_runs_by_sha: dict[str, list[CheckRun]] = {}
         self.token = (TokenInfo(configured=True, kind="classic", scopes=["read:project"], login="octocat")
                       if auth_mode == "token" else TokenInfo(configured=False))
 
@@ -197,6 +203,24 @@ class FakeGitHubReader:
         if self.comments_error:
             raise self.comments_error
         return list(self.comments.get(number, []))
+
+    def find_pull_requests(self, repository: str, head_owner: str, branch: str) -> list[PullRequestInfo]:
+        self.calls.append(("pulls", repository, f"{head_owner}:{branch}"))
+        return list(self.pull_requests.get(f"{head_owner}:{branch}", []))
+
+    def get_pull_request(self, repository: str, number: int) -> PullRequestInfo:
+        self.calls.append(("pull", repository, number))
+        if number not in self.pulls_by_number:
+            raise GitHubError(f"GitHub could not find pull request #{number}.", code="GITHUB_NOT_FOUND")
+        return self.pulls_by_number[number]
+
+    def branch_exists(self, repository: str, branch: str) -> bool:
+        self.calls.append(("branch", repository, branch))
+        return branch in self.remote_branches
+
+    def check_runs(self, repository: str, sha: str) -> list[CheckRun]:
+        self.calls.append(("check_runs", repository, sha))
+        return list(self.check_runs_by_sha.get(sha, []))
 
 
 def make_comment(comment_id: int, body: str, *, login: str | None = "yesithv", user_type: str | None = "User",

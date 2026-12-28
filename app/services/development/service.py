@@ -9,7 +9,8 @@ runs.
    current diff and the owner's feedback) → agent attempts, each a new CLI session (never --resume). After each
    attempt the Factory runs the project checks itself; failed checks start one new session with their output, while
    attempts remain. Then the diff (including new files), its SHA-256 and the guards. Nothing is committed or pushed.
-4. **Discard**: removes the worktree and its local branch; the run's artifacts stay.
+4. **Discard**: removes the worktree and its local branch; the run's artifacts stay. Idempotent: a missing or broken
+   worktree is pruned, and a second click reports that the workspace was already discarded.
 """
 
 from __future__ import annotations
@@ -140,6 +141,10 @@ class DevelopmentService:
     def settings(self) -> Settings:
         return self._settings
 
+    @property
+    def workspace(self) -> WorkspaceManager:
+        return self._workspace
+
     # ------------------------------------------------------------------ queries for pages
 
     def profile(self, project: ProjectConfig) -> StackProfile | None:
@@ -222,6 +227,10 @@ class DevelopmentService:
         if proposal is None:
             raise DevelopmentError("The approved proposal could not be read.", code="APPROVAL_NOT_VALID")
         return view, proposal
+
+    def verify_approval(self, project: ProjectConfig, number: int, approval_hash: str):
+        """Public for pull requests (Slice 9): the same GET-only re-verification as Start Approved Development."""
+        return self._verify_approval(project, number, approval_hash)
 
     def _ensure_ready(self, project: ProjectConfig) -> None:
         readiness = self.readiness(project, force=True)
@@ -531,7 +540,9 @@ class DevelopmentService:
 
     # ------------------------------------------------------------------ discard and restart recovery
 
-    def discard(self, run_id: int) -> DevelopmentRecord:
+    def discard(self, run_id: int) -> tuple[DevelopmentRecord, str]:
+        """Remove the worktree and local branch. Returns the record and "removed", "pruned" (the folder was missing
+        or no longer a valid worktree: git forgot it with `git worktree prune`) or "already" (discarded before)."""
         run = self._runs.get(run_id)
         record = self._store.get(run_id)
         if run is None or record is None:
@@ -539,11 +550,13 @@ class DevelopmentService:
         if run.is_active:
             raise DevelopmentError("The run is still in progress; its workspace can be discarded when it ends.",
                                    code="DEVELOPMENT_BUSY")
+        if record.workspace_state == "discarded":
+            return record, "already"
         if record.workspace_state != "present" or not record.worktree_path:
             raise InputError(f"Execution #{run_id} has no workspace to discard.")
-        self._workspace.discard(run.repository, Path(record.worktree_path), record.branch)
-        log.info("Development run %d: workspace discarded", run_id, extra={"run_id": run_id})
-        return self._store.update(run_id, workspace_state="discarded", agent_pid=None)
+        outcome = self._workspace.discard(run.repository, Path(record.worktree_path), record.branch)
+        log.info("Development run %d: workspace discarded (%s)", run_id, outcome, extra={"run_id": run_id})
+        return self._store.update(run_id, workspace_state="discarded", agent_pid=None), outcome
 
     def recover_interrupted(self) -> int:
         """Before unfinished runs are marked interrupted: report agent processes that are still alive (they are

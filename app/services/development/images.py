@@ -75,7 +75,7 @@ class ImageDownloader:
         self._max_images = max_images
         self._max_bytes = max_bytes
         self._client = httpx.Client(timeout=timeout_s, transport=transport, verify=verify, follow_redirects=False,
-                                    headers={"User-Agent": "ai-software-factory/0.2 (read-only)", "Accept": "image/*"},
+                                    headers={"User-Agent": "ai-software-factory/0.3 (read-only)", "Accept": "image/*"},
                                     event_hooks={"request": [_enforce_get]})
 
     def close(self) -> None:
@@ -107,7 +107,9 @@ class ImageDownloader:
                 if response.is_redirect:
                     target = urljoin(current, response.headers.get("location", ""))
                     if not is_allowed_image_url(target):
-                        raise ImageError("it redirects to a host that is not allowed.")
+                        # Only the host: the path and query string of signed URLs can hold access tokens.
+                        host = (urlparse(target).hostname or "an unknown host")[:100]
+                        raise ImageError(f"it redirects to a host that is not allowed ({host}).")
                     current = target
                     continue
                 if response.status_code != 200:
