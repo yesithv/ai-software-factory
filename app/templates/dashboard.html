@@ -208,7 +208,8 @@
     <li class="pipeline-step is-available"><span class="step-title">Evidence check</span><span class="step-text">Possible duplicates, resolved work and GitHub links (read-only)</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step is-available"><span class="step-title">Human approval</span><span class="step-text">Your Issue comment, verified by the Factory (read-only)</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step is-available"><span class="step-title">Automated development</span><span class="step-text">Copilot CLI in an isolated worktree; checks run by the Factory</span>{{ ui.badge("Available", "success") }}</li>
-    <li class="pipeline-step"><span class="step-title">Pull request</span><span class="step-text">Opened with a separate bot identity, reviewed and merged by a human</span>{{ ui.badge("Coming later", "neutral") }}</li>
+    <li class="pipeline-step is-available"><span class="step-title">Pull request</span><span class="step-text">Opened with a separate bot identity, reviewed and merged by a human</span>{{ ui.badge("Available", "success") }}</li>
+    <li class="pipeline-step is-available"><span class="step-title">Promotion</span><span class="step-text">One pull request from {{ project.dev_branch }} to {{ project.stable_branch }}, merged by a human</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step"><span class="step-title">Deployment</span><span class="step-text">Existing GitHub Actions</span>{{ ui.badge("In GitHub", "info") }}</li>
   </ol>
 </section>

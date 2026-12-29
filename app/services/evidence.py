@@ -169,7 +169,8 @@ def filter_references(
                         f"Issue #{ref.number} is not among the retrieved open issues, so there is no evidence for it.")
     for ref in analysis.resolved_candidates:
         reason = (f"Pull request #{ref.number} was not part of the retrieved evidence."
-                  if prs_by_number else "No pull request evidence was retrieved (pull request search is coming later).")
+                  if prs_by_number else "No pull request evidence is given to the analysis; the Evidence Check "
+                                        "searches pull requests.")
         keep_or_discard(ref, "resolved_candidates", prs_by_number, "pull_request", check.resolved, reason)
     return check
 
