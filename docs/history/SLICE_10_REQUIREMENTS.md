@@ -1,5 +1,8 @@
 # Slice 10 — Promotion pull request (`dev` → `main`) opened by the bot
 
+> **Historical document.** It records what was requested at the time, not the current behaviour. See the
+> [current documentation](../README.md).
+
 **Branch:** `slice-10-promotion`, created from `main` (`80669e6`, v0.3.0).
 **Rules:** follow `AGENTS.md`. Lightweight: plan of at most 15 lines, then build.
 **Write authorization:** the owner authorizes exactly **one** new GitHub write: `POST /repos/{owner}/{repo}/pulls` with head = the project's development branch and base = its stable branch, sent with the GitHub App installation token, and only as code that runs after the owner's confirm click in the UI. No push, no branch creation, no other write. The coding agent building this slice must never send a real request to GitHub. Tests mock HTTP. Never open, print or copy the private key file or values from `.env`.

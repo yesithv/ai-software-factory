@@ -1,5 +1,8 @@
 # Slice 9 — Pull request to `dev` with a bot identity (closes the MVP)
 
+> **Historical document.** It records what was requested at the time, not the current behaviour. See the
+> [current documentation](../README.md).
+
 **Branch:** `slice-9-pull-request`, created from `main` (`45be953`, Slice 8 merged).
 **Rules:** follow `AGENTS.md`. Lightweight: plan of at most 15 lines, then build.
 **Write authorization:** the owner authorizes exactly the two GitHub writes in §3 (push one `factory/*` branch and open one pull request), and only as code that runs after the owner's confirm click in the UI. The coding agent building this slice must never perform a real push, branch creation or pull request on GitHub. Tests mock HTTP and push to a local bare repository. Never open, print or copy the private key file or values from `.env`.
