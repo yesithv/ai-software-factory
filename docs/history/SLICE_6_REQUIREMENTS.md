@@ -1,5 +1,8 @@
 # Slice 6 — Evidence Check: Duplicates, Resolved Work and Project Status (Read-Only)
 
+> **Historical document.** It records what was requested at the time, not the current behaviour. See the
+> [current documentation](../README.md).
+
 **Project:** `ai-software-factory`  
 **Owner:** `yesithv`  
 **Roadmap position:** MVP v0.2, first slice (Slices 7–8 add the proposal comment and the Approval Gate)  

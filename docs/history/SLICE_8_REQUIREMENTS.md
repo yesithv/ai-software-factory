@@ -1,5 +1,8 @@
 # Slice 8 — Approved development with a coding agent (local, no PR)
 
+> **Historical document.** It records what was requested at the time, not the current behaviour. See the
+> [current documentation](../README.md).
+
 **Branch:** `slice-8-coding-agent`, created from `main` (v0.2.0).
 **Rules:** follow `AGENTS.md`. Lightweight: plan of at most 15 lines, then build.
 

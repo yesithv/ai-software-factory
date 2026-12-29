@@ -1,5 +1,8 @@
 # AI Software Factory — Product Requirements & Technical Specification
 
+> **Historical document.** It records what was requested at the time, not the current behaviour. See the
+> [current documentation](../README.md).
+
 **Project:** `ai-software-factory`  
 **Owner:** `yesithv`  
 **Status:** Specification for MVP implementation  

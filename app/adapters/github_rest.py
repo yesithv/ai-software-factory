@@ -48,7 +48,7 @@ APP_SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 def _enforce_read_only(request: httpx.Request) -> None:
     if request.method.upper() not in READ_ONLY_METHODS:
         raise ReadOnlyViolation(
-            f"Blocked GitHub {request.method} request to {request.url.path}: the Factory is read-only in v0.1."
+            f"Blocked GitHub {request.method} request to {request.url.path}: the REST adapter is read-only."
         )
 
 

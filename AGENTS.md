@@ -4,13 +4,14 @@ These rules apply to every chat and every slice. The owner (@yesithv) wants a **
 
 ## Goal
 
-First complete MVP cycle: GitHub Issue → AI analysis + evidence check → **human approval verified from GitHub** → coding agent in an isolated checkout → tests → PR to `dev` opened with a separate bot identity.
-Prefer the shortest safe path to that cycle over polish.
+The first MVP cycle (GitHub Issue → AI analysis + evidence check → **human approval verified from GitHub** → coding agent in an isolated checkout → tests → PR to `dev` opened with a separate bot identity) is complete since v0.3.0; v0.4.0 adds the promotion PR from `dev` to `main`.
+Keep changes small and demoable.
 
 ## Sources of truth
 
-- Master spec: `docs/AI_FACTORY_REQUIREMENTS.md`.
-- Current slice brief: `docs/SLICE_<N>_REQUIREMENTS.md`.
+- Current behaviour: the code, then `README.md` and `docs/` (start at `docs/README.md`).
+- Brief of the slice in progress: `docs/SLICE_<N>_REQUIREMENTS.md`; move it to `docs/history/` when it closes.
+- Original spec and closed briefs (history, not current behaviour): `docs/history/`.
 - Known debt: `docs/TECH_DEBT.md`. Read it before planning. Do not fix debt unless the brief asks for it.
 
 ## Environment
@@ -42,6 +43,7 @@ Windows, PowerShell, Python 3.13, Ollama `llama3.2:latest` on CPU (live model ru
 - **Commits:** at least one per slice, Conventional Commits, offline suite green in every commit.
 - **Commit messages never contain a BOM:** use `git commit -m`, or a message file written without BOM (`[System.IO.File]::WriteAllText(path, text, (New-Object System.Text.UTF8Encoding $false))`).
 - **Tech debt:** anything postponed, simplified or knowingly weak gets a row in `docs/TECH_DEBT.md` in the same commit.
+- **Docs:** written in English and updated in the same commit as the code they describe.
 - **Done means demoable:** each slice ends with something the owner can see working in the UI.
 
 ## Project facts
