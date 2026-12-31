@@ -11,7 +11,6 @@ from flask import current_app
 from .adapters.github_app import GitHubAppWriter
 from .adapters.github_graphql import GitHubGraphQLReader
 from .adapters.github_rest import GitHubRestReader
-from .adapters.ollama import OllamaProvider
 from .adapters.tls import build_ssl_context
 from .config import Settings
 from .db.approvals import SqlApprovalStore
@@ -22,16 +21,14 @@ from .db.projects import SqlProjectRepository
 from .db.promotions import SqlPromotionStore
 from .db.proposals import SqlProposalStore
 from .db.pull_requests import SqlPullRequestStore
+from .db.stage_models import SqlStageModelStore
 from .db.runs import RunRepository
 from .logging_setup import get_logger
-from .ports.coding_agent import CodingAgentRunner
 from .ports.github import GitHubReader, GitHubWriter
 from .ports.llm import LLMProvider
 from .services.analysis_service import AnalysisService
 from .services.approval_service import ApprovalService
-from .services.development.agent import CopilotCliRunner
 from .services.development.checks import CheckRunner
-from .services.development.claude_agent import ClaudeCodeRunner
 from .services.development.git import GitClient
 from .services.development.images import ImageDownloader
 from .services.development.process import ProcessRunner, SubprocessRunner, pid_alive
@@ -49,6 +46,7 @@ from .services.promotion.service import PromotionService
 from .services.pull_request.readiness import PullRequestReadinessProbe
 from .services.pull_request.service import PullRequestService
 from .services.scheduler import AnalysisScheduler
+from .services.stage_models import StageModels
 from .services.worker import AnalysisWorker
 
 log = get_logger("container")
@@ -59,7 +57,7 @@ class Services:
     settings: Settings
     db: Database
     github: GitHubReader
-    llm: LLMProvider
+    stage_models: StageModels
     projects: SqlProjectRepository
     issues: IssueService
     health: HealthService
@@ -117,13 +115,6 @@ def build_services(
         evidence_cache_ttl_s=settings.evidence_cache_ttl_s,
         search_max_per_minute=settings.github_search_max_per_minute,
     )
-    llm = llm_provider or OllamaProvider(
-        base_url=settings.ollama_base_url,
-        model=settings.ollama_model,
-        timeout_s=settings.ollama_timeout_s,
-        allow_remote=settings.ollama_allow_remote,
-        options={"num_ctx": settings.ollama_num_ctx},
-    )
     graphql = project_reader
     if graphql is None and github_reader is None and settings.github_token:
         graphql = GitHubGraphQLReader(token=settings.github_token, api_url=settings.github_api_url,
@@ -135,6 +126,9 @@ def build_services(
         seeded = projects.seed(load_projects_file(settings.projects_file))
         if seeded:
             log.info("Registered %d project(s) from %s", seeded, settings.projects_file.name)
+    process_runner = process_runner or SubprocessRunner()
+    stage_models = StageModels(settings, SqlStageModelStore(db), process_runner, ollama=llm_provider)
+    llm = stage_models.ollama()
     analysis = AnalysisService(github, llm, max_attempts=settings.llm_max_attempts)
     proposals = SqlProposalStore(db)
     runs = RunRepository(db)
@@ -150,10 +144,10 @@ def build_services(
     evidence = EvidenceCheckService(retriever, llm, num_ctx=settings.ollama_num_ctx,
                                     max_attempts=settings.llm_max_attempts)
     execution = ExecutionService(analysis, runs, proposals, evidence=evidence, evidence_store=evidence_store,
-                                 github=github)
+                                 github=github, models=stage_models)
     approvals = ApprovalService(github, proposals, SqlApprovalStore(db), approver=settings.approver_login)
     development, development_store, images = _build_development(
-        settings, db, runs, proposals, approvals, github, process_runner=process_runner or SubprocessRunner(),
+        settings, db, runs, proposals, approvals, github, process_runner=process_runner, models=stage_models,
         image_transport=image_transport, clone_url=clone_url, is_alive=is_alive)
     development.recover_interrupted()  # before the runs are marked interrupted, so live agent PIDs are reported
     execution.recover_interrupted()
@@ -183,10 +177,10 @@ def build_services(
         settings=settings,
         db=db,
         github=github,
-        llm=llm,
+        stage_models=stage_models,
         projects=projects,
         issues=IssueService(github),
-        health=HealthService(github, llm),
+        health=HealthService(github, stage_models),
         analysis=analysis,
         proposals=proposals,
         runs=runs,
@@ -210,29 +204,19 @@ def build_services(
     )
 
 
-def build_coding_agent(settings: Settings, runner: ProcessRunner) -> CodingAgentRunner:
-    """The coding agent chosen with FACTORY_CODING_AGENT."""
-    if settings.coding_agent == "claude":
-        return ClaudeCodeRunner(runner, executable=settings.coding_agent_executable,
-                                max_budget_usd=settings.coding_max_budget_usd, model=settings.coding_model_name)
-    return CopilotCliRunner(runner, executable=settings.coding_agent_executable,
-                            max_ai_credits=settings.coding_max_ai_credits, model=settings.coding_model_name)
-
-
 def _build_development(settings: Settings, db: Database, runs: RunRepository, proposals: SqlProposalStore,
-                       approvals: ApprovalService, github: GitHubReader, *, process_runner: ProcessRunner,
+                       approvals: ApprovalService, github: GitHubReader, *, process_runner: ProcessRunner, models: StageModels,
                        image_transport: httpx.BaseTransport | None, clone_url: Callable[[str], str],
                        is_alive: Callable[[int | None], bool]) -> tuple[DevelopmentService, SqlDevelopmentStore,
                                                                         ImageDownloader]:
     git = GitClient(process_runner)
     workspace = WorkspaceManager(settings.workspaces_dir, git, clone_url=clone_url)
-    agent = build_coding_agent(settings, process_runner)
     images = ImageDownloader(verify=build_ssl_context(settings.ca_bundle), transport=image_transport)
     store = SqlDevelopmentStore(db)
     development = DevelopmentService(
         settings=settings, runs=runs, store=store, proposals=proposals, approvals=approvals, github=github,
-        workspace=workspace, agent=agent, checks=CheckRunner(process_runner, timeout_s=settings.check_timeout_s),
-        images=images, readiness=ReadinessProbe(process_runner, agent=agent, git=git, workspace=workspace),
+        workspace=workspace, models=models, checks=CheckRunner(process_runner, timeout_s=settings.check_timeout_s),
+        images=images, readiness=ReadinessProbe(process_runner, agent=models.agent, git=git, workspace=workspace),
         is_alive=is_alive)
     return development, store, images
 

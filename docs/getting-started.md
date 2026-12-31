@@ -11,7 +11,7 @@
 | Ollama | recent | <https://ollama.com/download>, running on `http://127.0.0.1:11434` |
 | Model | `llama3.2:latest` | `ollama pull llama3.2` (about 2 GB) |
 | Git | 2.x | required for approved development (managed clone and worktrees); also used to version the Factory |
-| Coding agent | one of the two | required for approved development; choose it with `FACTORY_CODING_AGENT` in `.env` |
+| Coding agent | one of the two | required for approved development; choose it in **Settings → Models by stage** |
 | – Claude Code | 2.1.248+ | `winget install Anthropic.ClaudeCode` (or see <https://code.claude.com/docs/en/setup>), run `claude` once in a terminal and sign in with your Claude plan. Counts against the plan's usage limits. Needs Git for Windows (Git Bash) to run the project checks |
 | – GitHub Copilot CLI | 1.0.129 tested | install it, run `copilot` once in a terminal and sign in with `/login`. Uses AI credits from your Copilot plan |
 | Flutter SDK | 3.x on PATH | required to develop Flutter projects (the checks run `flutter pub get`, `flutter analyze` and `flutter test`) |
@@ -46,7 +46,7 @@ flutter --version
 Run the `pip install` command again after you update the Factory, so that new dependencies are installed.
 
 The Factory never gives its own `GITHUB_TOKEN` (or an `ANTHROPIC_API_KEY`) to the coding agent, so the CLI always uses this sign-in.
-To use Claude Code, set `FACTORY_CODING_AGENT=claude` in `.env` and restart the Factory. Managed
+Choose the provider and model of the analysis and of development in **Settings → Models by stage**. Managed
 clones and worktrees go to `FACTORY_WORKSPACES_DIR` (default: the folder `factory-workspaces` next to this
 repository); **Settings → Development readiness** shows whether everything was found.
 
@@ -81,7 +81,7 @@ and press `F5` with the **AI Software Factory** launch configuration. **Tests (o
 ## Database upgrades
 
 The database is `instance\factory.db`. When a newer Factory starts, it migrates an older database to the current
-schema version (7):
+schema version (9):
 
 | Step | Adds |
 |---|---|

@@ -1,5 +1,5 @@
 """Coding-agent port (Slice 8). Implemented by `CopilotCliRunner` (agent.py) and `ClaudeCodeRunner`
-(claude_agent.py) in `app/services/development/`; `FACTORY_CODING_AGENT` chooses one.
+(claude_agent.py) in `app/services/development/`; the owner chooses one in Settings.
 
 A runner receives the task prompt of an approved, immutable proposal and works in an isolated git worktree outside
 the Factory repository. It never commits, pushes or merges; the Factory runs the project checks itself afterwards.
@@ -17,6 +17,14 @@ class CodingAgentRunner(Protocol):
     info: CodingAgentInfo
     name: str
     executable: str
+    model: str | None
+
+    @property
+    def limit_text(self) -> str:
+        """The spending limit of one attempt, in the agent's own unit."""
+        ...
+
+    def environment(self) -> dict[str, str]: ...
 
     def version(self, cwd: Path) -> str | None: ...
 

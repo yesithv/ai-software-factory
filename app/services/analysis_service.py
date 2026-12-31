@@ -1,10 +1,11 @@
-"""Issue Analysis: GitHub issue -> local LLM -> validated, evidence-checked proposal.
+"""Issue Analysis: GitHub issue -> LLM -> validated, evidence-checked proposal.
 
 The service never writes to GitHub. Its result is always a proposal pending human approval.
 """
 
 from __future__ import annotations
 
+import copy
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -62,6 +63,12 @@ class AnalysisService:
         self._llm = llm
         self._max_attempts = max(1, max_attempts)
         self._schema = model_output_schema()
+
+    def using(self, llm: LLMProvider) -> "AnalysisService":
+        """The same service with another model."""
+        service = copy.copy(self)
+        service._llm = llm
+        return service
 
     @property
     def provider_name(self) -> str:

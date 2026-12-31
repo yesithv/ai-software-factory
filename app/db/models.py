@@ -355,6 +355,17 @@ class EvidenceCandidateRow(Base):
     retrieved_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
+class StageModelRow(Base):
+    """The provider and model chosen in Settings for a stage (`analysis` or `development`)."""
+
+    __tablename__ = "stage_models"
+
+    stage: Mapped[str] = mapped_column(String(20), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(20))
+    model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
 class ApprovalDecisionRow(Base):
     __tablename__ = "approval_decisions"
 

@@ -9,13 +9,15 @@ import pytest
 
 from app import create_app
 from app.config import ConfigError, load_settings
-from app.container import build_coding_agent
+from app.db.database import Database
+from app.db.stage_models import SqlStageModelStore
 from app.domain.coding_agents import CLAUDE, COPILOT, agent_for_provider, cost_text
 from app.domain.errors import PolicyViolation
 from app.services.development.agent import CopilotCliRunner
 from app.services.development.claude_agent import (ClaudeCodeRunner, agent_prompt, build_claude_args,
                                                    ensure_safe_claude_args, read_result, result_error, usage_from)
 from app.services.development.process import ProcessResult
+from app.services.stage_models import StageModels
 from tests.test_development import (HybridRunner, approve, development_runs, origin, run_development,  # noqa: F401
                               start, svc)
 
@@ -168,14 +170,20 @@ def test_the_environment_has_no_api_key_and_no_powershell_tool(fake_processes, m
 # ---------------------------------------------------------------- configuration
 
 
-def test_the_agent_is_chosen_in_the_environment(fake_processes):
+def stage_models(settings, tmp_path, runner, **options):
+    db = Database(f"sqlite:///{(tmp_path / 'models.db').as_posix()}")
+    db.init_schema()
+    return StageModels(settings, SqlStageModelStore(db), runner, **options)
+
+
+def test_the_environment_gives_the_first_agent(fake_processes, tmp_path):
     default = load_settings({})
-    assert isinstance(build_coding_agent(default, fake_processes), CopilotCliRunner)
-    assert (default.coding_agent_executable, default.coding_model_name) == ("copilot", None)
+    agent = stage_models(default, tmp_path, fake_processes).agent()
+    assert isinstance(agent, CopilotCliRunner) and (agent.executable, agent.model) == ("copilot", None)
     chosen = load_settings({"FACTORY_CODING_AGENT": "Claude", "FACTORY_CODING_MAX_BUDGET_USD": "2.5"})
-    agent = build_coding_agent(chosen, fake_processes)
-    assert isinstance(agent, ClaudeCodeRunner)
-    assert (agent.executable, agent.model, agent.max_budget_usd) == ("claude", "opus", 2.5)
+    agent = stage_models(chosen, tmp_path, fake_processes).agent()
+    assert type(agent) is ClaudeCodeRunner
+    assert (agent.executable, agent.model, agent.limit_text) == ("claude", "opus", "$2.50 (estimated)")
     assert load_settings({"FACTORY_CODING_AGENT": "claude", "FACTORY_CODING_MODEL": "sonnet"}).coding_model_name \
         == "sonnet"
 

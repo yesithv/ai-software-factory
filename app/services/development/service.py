@@ -34,7 +34,9 @@ from ...ports.github import GitHubReader
 from ...prompts.coding_task import PROMPT_VERSION, build_feedback_prompt, build_retry_prompt, build_task, strip_markup
 from ...schemas.development import MAX_FEEDBACK_CHARS, AgentAttempt, DevelopmentRecord
 from ...schemas.project import ProjectConfig
+from ...domain.stages import CLI_DEFAULT
 from ..approval_service import ApprovalService
+from ..stage_models import StageModels
 from ..worker import AnalysisWorker, QueueFullError
 from .checks import RETRY_TAIL_LINES, CheckRunner, StackProfile, profile_for, read_tail
 from .guards import result_warnings, scope_violations, secret_findings
@@ -127,7 +129,7 @@ class _Progress:
 class DevelopmentService:
     def __init__(self, *, settings: Settings, runs: RunRepository, store: SqlDevelopmentStore,
                  proposals: SqlProposalStore, approvals: ApprovalService, github: GitHubReader,
-                 workspace: WorkspaceManager, agent: CodingAgentRunner, checks: CheckRunner, images: ImageDownloader,
+                 workspace: WorkspaceManager, models: StageModels, checks: CheckRunner, images: ImageDownloader,
                  readiness: ReadinessProbe, is_alive: Callable[[int | None], bool] = pid_alive) -> None:
         self._settings = settings
         self._runs = runs
@@ -136,7 +138,7 @@ class DevelopmentService:
         self._approvals = approvals
         self._github = github
         self._workspace = workspace
-        self._agent = agent
+        self._models = models
         self._checks = checks
         self._images = images
         self._readiness = readiness
@@ -203,7 +205,7 @@ class DevelopmentService:
         if not approved:
             return DevelopmentPanel(latest=latest)
         return DevelopmentPanel(latest=latest, readiness=self.readiness(project), blocker=self.blocker(project, number),
-                                agent=self._agent.info, limit_text=self._settings.coding_limit_text,
+                                agent=self._models.agent().info, limit_text=self._models.agent().limit_text,
                                 max_attempts=self._settings.coding_max_attempts, dev_branch=project.dev_branch)
 
     def blocker(self, project: ProjectConfig, number: int) -> tuple[str, int] | None:
@@ -252,9 +254,9 @@ class DevelopmentService:
                                    code="DEVELOPMENT_NOT_READY")
 
     def _create_run(self, project: ProjectConfig, number: int, issue_title: str, trigger: str) -> RunRecord:
+        agent = self._models.agent()
         try:
-            return self._runs.create(project.slug, number, provider=self._agent.name,
-                                     model=self._settings.coding_model_name or "CLI default",
+            return self._runs.create(project.slug, number, provider=agent.name, model=agent.model or CLI_DEFAULT,
                                      prompt_version=PROMPT_VERSION, trigger=trigger, issue_title=issue_title,
                                      kind=KIND_DEVELOPMENT)
         except DuplicateRunError as exc:
@@ -282,7 +284,7 @@ class DevelopmentService:
         run = self._create_run(project, number, proposal.issue_title, "manual")
         self._store.create(run.id, proposal_id=proposal.proposal_id, approval_hash=view.approval_hash,
                            approval_comment_url=view.decision.comment_url, base_branch=project.dev_branch,
-                           run_dir=str(self._workspace.run_dir(run.id)), requested_model=self._settings.coding_model_name)
+                           run_dir=str(self._workspace.run_dir(run.id)), requested_model=None if run.model == CLI_DEFAULT else run.model)
         log.info("Development run %d queued for an approved proposal", run.id,
                  extra={"run_id": run.id, "project": project.slug, "issue": number})
         return self._submit(run, project)
@@ -323,7 +325,7 @@ class DevelopmentService:
         run = self._create_run(project, previous.issue_number, proposal.issue_title, "feedback")
         self._store.create(run.id, proposal_id=proposal.proposal_id, approval_hash=record.approval_hash,
                            approval_comment_url=view.decision.comment_url, base_branch=record.base_branch,
-                           run_dir=str(self._workspace.run_dir(run.id)), requested_model=self._settings.coding_model_name,
+                           run_dir=str(self._workspace.run_dir(run.id)), requested_model=None if run.model == CLI_DEFAULT else run.model,
                            parent_run_id=run_id, feedback=feedback, feedback_round=record.feedback_round + 1,
                            base_sha=record.base_sha, branch=record.branch, worktree_path=record.worktree_path,
                            workspace_state="present")
@@ -371,13 +373,14 @@ class DevelopmentService:
     def _run_stages(self, run: RunRecord, record: DevelopmentRecord, project: ProjectConfig, run_dir: Path,
                     progress: _Progress) -> None:
         run_id = run.id
-        self._runs.advance(run_id, RunState.PREPARING_WORKSPACE, f"Checking {self._agent.info.label} and the Issue")
+        agent = self._models.agent_for_run(run)
+        self._runs.advance(run_id, RunState.PREPARING_WORKSPACE, f"Checking {agent.info.label} and the Issue")
         profile = self.profile(project)
         if profile is None:
             raise DevelopmentError(f"Development supports Flutter projects only (stack: {project.stack}).",
                                    code="DEVELOPMENT_NOT_READY")
         run_dir.mkdir(parents=True, exist_ok=True)
-        self._store.update(run_id, cli_version=self._agent.version(run_dir))
+        self._store.update(run_id, cli_version=agent.version(run_dir))
         proposal = self._proposals.get(project.slug, record.proposal_id)
         issue = self._github.get_issue(project.repository, run.issue_number)
         if proposal is None or issue.state != "open" or issue.body_hash != proposal.issue_body_hash:
@@ -397,7 +400,7 @@ class DevelopmentService:
                               profile=profile, attached=images)
             (run_dir / "task.md").write_text(task, encoding="utf-8")
             prompt = task
-        self._agent_loop(run_id, prepared, profile, run_dir, prompt, images, progress.attempts)
+        self._agent_loop(run_id, agent, prepared, profile, run_dir, prompt, images, progress.attempts)
 
     def _download_images(self, run_id: int, issue, run_dir: Path) -> list[Path]:
         self._runs.set_progress(run_id, "Downloading the Issue images")
@@ -442,8 +445,8 @@ class DevelopmentService:
                                        feedback=record.feedback or "", round_number=record.feedback_round)
         return prepared, prompt, images
 
-    def _agent_loop(self, run_id: int, prepared: PreparedWorkspace, profile: StackProfile, run_dir: Path,
-                    first_prompt: str, images: list[Path], attempts: list[AgentAttempt]) -> None:
+    def _agent_loop(self, run_id: int, agent: CodingAgentRunner, prepared: PreparedWorkspace,
+                    profile: StackProfile, run_dir: Path, first_prompt: str, images: list[Path], attempts: list[AgentAttempt]) -> None:
         """Agent attempts in new sessions; after each one the Factory runs the checks itself. Failed checks start
         one more session with their output while attempts remain (the limit counts per run, so per feedback round)."""
         prompt = first_prompt
@@ -451,7 +454,7 @@ class DevelopmentService:
         for number in range(1, limit + 1):
             self._runs.advance(run_id, RunState.AGENT_RUNNING, f"Agent attempt {number} of {limit}")
             started = _utcnow()
-            result = self._agent.run(prompt, worktree=prepared.worktree, attempt_dir=run_dir / f"attempt-{number}",
+            result = agent.run(prompt, worktree=prepared.worktree, attempt_dir=run_dir / f"attempt-{number}",
                                      run_dir=run_dir, shell_tools=profile.shell_tools,
                                      timeout_s=self._settings.coding_timeout_s, attachments=images,
                                      on_start=lambda pid: self._store.update(run_id, agent_pid=pid))
@@ -468,7 +471,7 @@ class DevelopmentService:
                                        f"{self._settings.coding_timeout_s} seconds; its process tree was stopped.",
                                        code="CODING_AGENT_TIMEOUT")
             if result.status == "error":
-                raise DevelopmentError(f"{self._agent.info.label} could not be started: {result.process.error}",
+                raise DevelopmentError(f"{agent.info.label} could not be started: {result.process.error}",
                                        code="CODING_AGENT_FAILED")
             if result.status != "completed":
                 outcome = f"ended with exit code {result.process.exit_code}" if result.process.exit_code else "failed"

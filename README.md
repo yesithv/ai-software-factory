@@ -10,7 +10,7 @@ Current version: **v0.4.0**.
 
 ```
 GitHub Issue
-  → AI analysis + Evidence Check        Factory (local model, read-only)
+  → AI analysis + Evidence Check        Factory (chosen model, read-only)
   → /approve <hash>                     you, on GitHub
   → Approved development                Factory (coding agent, isolated worktree, project checks)
   → Pull request to dev                 Factory's GitHub App bot, after your confirmation
@@ -28,16 +28,18 @@ development currently supports Flutter projects.
 
 | Does | Does not (by design) |
 |---|---|
-| Reads open Issues and analyzes them with a local model (Ollama `llama3.2:latest`), one or a bounded batch | Treat AI output as confirmed requirements |
+| Reads open Issues and analyzes them with the model you choose (Ollama `llama3.2:latest` at first), one or a bounded batch | Treat AI output as confirmed requirements |
 | Finds possible duplicates, resolved work and GitHub links ([Evidence Check](docs/features/evidence-check.md)) | Present a candidate as a confirmed duplicate or fix |
 | Verifies your `/approve`, `/changes` or `/reject` comment for one exact proposal ([Approval Gate](docs/features/approval-gate.md)) | Infer approvals, or comment, label or close anything |
+| Lets you choose the provider and model of each stage (Ollama, Claude or GitHub Copilot) in Settings | Change the model of an execution that is already queued |
 | Develops an approved proposal with Claude Code or GitHub Copilot CLI and runs the checks itself ([Approved development](docs/features/approved-development.md)) | Run the agent in the Factory's folder, with the Factory's token or without a verified approval |
 | After your confirmation, pushes one `factory/*` branch and opens a pull request to `dev` as a bot ([Pull requests](docs/features/pull-requests.md)) | Merge, approve, force-push or use your personal credentials to write |
 | After your confirmation, opens the `dev` → `main` pull request with `Closes #N` for the Issues you tick ([Promotion](docs/features/promotion.md)) | Close Issues through the API: GitHub closes them when *you* merge |
 | Shows the Issue's GitHub Project status and stores history in SQLite | Change Project fields or expose the web server beyond loopback |
 
-The only cloud services are GitHub and, for approved development, the coding agent you choose:
-Claude Code (it counts against your Claude plan) or GitHub Copilot (it uses AI credits from your plan). Issue analysis runs on your local model unless you allow a remote Ollama server.
+The only cloud services are GitHub and the providers you choose in **Settings → Models by stage** for the
+analysis and for development: Claude (it counts against your Claude plan) or GitHub Copilot (it uses AI credits from
+your plan). With Ollama, a stage runs on this PC. The analysis starts with your local model.
 
 ## Quick start (Windows)
 

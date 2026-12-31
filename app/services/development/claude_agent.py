@@ -17,8 +17,9 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
-from ...domain.coding_agents import CLAUDE
+from ...domain.coding_agents import CLAUDE, OLLAMA
 from ...domain.errors import PolicyViolation
+from ...ports.llm import LLMProvider
 from .agent import VERSION_RE, AgentRunResult, AttemptFiles, Usage
 from .env import CLAUDE_EXTRA, scrubbed_environment
 from .process import ProcessResult, ProcessRunner
@@ -44,19 +45,22 @@ def claude_shell_rule(tool: str) -> str:
     return f"Bash({match.group(1)} *)"
 
 
-def build_claude_args(executable: str, *, shell_tools: tuple[str, ...], max_budget_usd: float,
+def build_claude_args(executable: str, *, shell_tools: tuple[str, ...], max_budget_usd: float | None,
                       model: str, images_dir: Path | None = None) -> list[str]:
     allowed = ",".join((*BASE_ALLOWED_TOOLS, *map(claude_shell_rule, shell_tools)))
     args = [executable, *SWITCH_FLAGS, "--output-format", "stream-json", "--model", model,
             "--permission-mode", "dontAsk", "--tools", TOOLS, "--allowedTools", allowed,
-            "--disallowedTools", ",".join(DENIED_TOOLS), "--max-budget-usd", f"{max_budget_usd:g}"]
+            "--disallowedTools", ",".join(DENIED_TOOLS)]
+    if max_budget_usd is not None:
+        args += ["--max-budget-usd", f"{max_budget_usd:g}"]
     if images_dir is not None:
         args += ["--add-dir", str(images_dir)]
-    ensure_safe_claude_args(args, shell_tools=shell_tools, images_dir=images_dir)
+    ensure_safe_claude_args(args, shell_tools=shell_tools, images_dir=images_dir, budget=max_budget_usd is not None)
     return args
 
 
-def ensure_safe_claude_args(args: list[str], *, shell_tools: tuple[str, ...], images_dir: Path | None = None) -> None:
+def ensure_safe_claude_args(args: list[str], *, shell_tools: tuple[str, ...], images_dir: Path | None = None,
+                            budget: bool = True) -> None:
     """Only the known flags, each once, with the exact permission values."""
     switches: list[str] = []
     values: dict[str, str] = {}
@@ -78,7 +82,7 @@ def ensure_safe_claude_args(args: list[str], *, shell_tools: tuple[str, ...], im
         expected["--add-dir"] = str(images_dir)
     problems = [flag for flag in SWITCH_FLAGS if flag not in switches]
     problems += [flag for flag, value in expected.items() if values.get(flag) != value]
-    problems += [flag for flag in ("--model", "--max-budget-usd") if not values.get(flag)]
+    problems += [flag for flag in ("--model", *(["--max-budget-usd"] if budget else [])) if not values.get(flag)]
     if images_dir is None and "--add-dir" in values:
         problems.append("--add-dir")
     if problems:
@@ -146,12 +150,16 @@ class ClaudeCodeRunner:
     info = CLAUDE
     name = CLAUDE.provider
 
-    def __init__(self, runner: ProcessRunner, *, executable: str = CLAUDE.executable, max_budget_usd: float = 5.0,
+    def __init__(self, runner: ProcessRunner, *, executable: str = CLAUDE.executable, max_budget_usd: float | None = 5.0,
                  model: str | None = None) -> None:
         self._runner = runner
         self.executable = executable
         self.max_budget_usd = max_budget_usd
         self.model = model or CLAUDE.default_model
+
+    @property
+    def limit_text(self) -> str:
+        return f"${self.max_budget_usd:.2f} (estimated)" if self.max_budget_usd is not None else "time limit only"
 
     def environment(self) -> dict[str, str]:
         return scrubbed_environment(extra=CLAUDE_EXTRA)
@@ -161,12 +169,17 @@ class ClaudeCodeRunner:
         match = VERSION_RE.search(result.stdout or result.stderr) if result.ok else None
         return match.group(1) if match else None
 
+    def _too_old(self, version: str) -> str | None:
+        if tuple(int(part) for part in version.split(".")) >= MIN_VERSION:
+            return None
+        return (f"version {version} is too old; {'.'.join(map(str, MIN_VERSION))} or newer is needed. "
+                "Run claude update.")
+
     def problem(self, cwd: Path, version: str) -> str | None:
         """Too old, or not signed in (`claude auth status`, a local check that uses no plan usage). Its output has
         the account's email, so it is never shown or logged."""
-        if tuple(int(part) for part in version.split(".")) < MIN_VERSION:
-            minimum = ".".join(map(str, MIN_VERSION))
-            return f"version {version} is too old; {minimum} or newer is needed. Run claude update."
+        if too_old := self._too_old(version):
+            return too_old
         result = self._runner.run([self.executable, "auth", "status"], cwd=cwd, env=self.environment(), timeout_s=60)
         try:
             status = json.loads(result.stdout)
@@ -205,3 +218,39 @@ class ClaudeCodeRunner:
                 with open(files.stderr, "a", encoding="utf-8") as handle:
                     handle.write(f"[Factory] {error}\n")
         return AgentRunResult(process=process, usage=usage_from(result), agent_error=error)
+
+
+class OllamaCodeRunner(ClaudeCodeRunner):
+    """Claude Code with a local model: the same permissions, but every model request goes to Ollama. There is no
+    spending limit, because nothing is spent; the time limit still applies."""
+
+    info = OLLAMA
+    name = OLLAMA.provider
+
+    def __init__(self, runner: ProcessRunner, *, executable: str, model: str, base_url: str,
+                 server: LLMProvider) -> None:
+        super().__init__(runner, executable=executable, max_budget_usd=None, model=model)
+        self._base_url = base_url
+        self._server = server
+
+    def environment(self) -> dict[str, str]:
+        """`ANTHROPIC_AUTH_TOKEN` is the fixed word that Ollama's documentation asks for, not a secret. The other
+        model variables keep Claude Code's small background requests on the same local model."""
+        env = super().environment()
+        env.update({"ANTHROPIC_BASE_URL": self._base_url, "ANTHROPIC_AUTH_TOKEN": "ollama",
+                    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+                    **{f"ANTHROPIC_DEFAULT_{family}_MODEL": self.model for family in ("OPUS", "SONNET", "HAIKU")}})
+        return env
+
+    def problem(self, cwd: Path, version: str) -> str | None:
+        """No Claude sign-in is needed, but Ollama must be running with the model installed."""
+        if too_old := self._too_old(version):
+            return too_old
+        health = self._server.check_health()
+        return None if health.ok else health.message
+
+    def run(self, prompt: str, **options: Any) -> AgentRunResult:
+        result = super().run(prompt, **options)
+        # Claude Code prices unknown models as if they were its own: a local model costs nothing.
+        return AgentRunResult(process=result.process, agent_error=result.agent_error,
+                              usage=Usage(models=result.usage.models))

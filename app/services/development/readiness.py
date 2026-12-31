@@ -60,32 +60,34 @@ def _first_line(text: str) -> str:
 
 
 class ReadinessProbe:
-    def __init__(self, runner: ProcessRunner, *, agent: CodingAgentRunner, git: GitClient,
+    def __init__(self, runner: ProcessRunner, *, agent: Callable[[], CodingAgentRunner], git: GitClient,
                  workspace: WorkspaceManager, ttl_s: float = CACHE_TTL_S,
                  clock: Callable[[], float] = time.monotonic) -> None:
         self._runner = runner
-        self._agent = agent
+        self._current_agent = agent
         self._git = git
         self._workspace = workspace
         self._ttl_s = ttl_s
         self._clock = clock
-        self._cache: dict[str, tuple[float, Readiness]] = {}
+        self._cache: dict[tuple, tuple[float, Readiness]] = {}
         self._lock = threading.Lock()
 
     def check(self, stack: str, profile: StackProfile | None, *, force: bool = False) -> Readiness:
+        agent = self._current_agent()
+        key = (stack, agent.name, agent.model)
         with self._lock:
-            cached = self._cache.get(stack)
+            cached = self._cache.get(key)
             if cached and not force and self._clock() - cached[0] < self._ttl_s:
                 return cached[1]
-        readiness = self._probe(stack, profile)
+        readiness = self._probe(stack, profile, agent)
         with self._lock:
-            self._cache[stack] = (self._clock(), readiness)
+            self._cache[key] = (self._clock(), readiness)
         return readiness
 
-    def _probe(self, stack: str, profile: StackProfile | None) -> Readiness:
+    def _probe(self, stack: str, profile: StackProfile | None, agent: CodingAgentRunner) -> Readiness:
         env = scrubbed_environment()
         cwd = Path.home()
-        tools = [self._coding_agent(env, cwd), self._git_status(env, cwd)]
+        tools = [self._coding_agent(agent, env, cwd), self._git_status(env, cwd)]
         if profile is not None:
             tools.append(self._flutter(env, cwd) if profile.tool == "flutter" else
                          ToolStatus(profile.tool, False, message=f"{profile.tool} is not supported."))
@@ -105,18 +107,18 @@ class ReadinessProbe:
             log.warning("Readiness check of %s failed", name, extra={"error_class": exc.__class__.__name__})
             return ToolStatus(name, False, message=f"The check failed ({exc.__class__.__name__}).")
 
-    def _coding_agent(self, env: dict[str, str], cwd: Path) -> ToolStatus:
-        info = self._agent.info
+    def _coding_agent(self, agent: CodingAgentRunner, env: dict[str, str], cwd: Path) -> ToolStatus:
+        info = agent.info
 
         def probe() -> ToolStatus:
-            path = self._runner.which(self._agent.executable, env)
+            path = self._runner.which(agent.executable, env)
             if path is None:
-                return ToolStatus(info.tool_name, False, message=f"{self._agent.executable} was not found on PATH. "
+                return ToolStatus(info.tool_name, False, message=f"{agent.executable} was not found on PATH. "
                                   f"Install {info.label}, then {info.sign_in}.")
-            version = self._agent.version(cwd)
+            version = agent.version(cwd)
             if version is None:
                 return ToolStatus(info.tool_name, False, path=path, message=f"{info.executable} --version failed.")
-            problem = self._agent.problem(cwd, version)
+            problem = agent.problem(cwd, version)
             if problem is not None:
                 return ToolStatus(info.tool_name, False, version=version, path=path, message=problem)
             return ToolStatus(info.tool_name, True, version=version, path=path)

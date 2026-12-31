@@ -66,8 +66,10 @@ never with your account.
 - It may read and write files and run `flutter`/`dart`; git and gh are denied, MCP servers are
   disabled and permission-widening flags are refused by a guard. Claude Code cannot use the web and its file tools are confined to the worktree
   ([Agent permissions](features/approved-development.md#agent-permissions)).
-- The Issue, the approved proposal and the project files the agent reads are sent to the provider of the chosen agent
-  (Anthropic or GitHub).
+- The Issue, the approved proposal and the project files the agent reads are sent to the provider chosen in
+  **Settings → Models by stage** (Anthropic or GitHub). With Ollama they stay on this PC.
+- The analysis with Claude or Copilot sends them the Issue text and the related Issues and pull requests. It runs without
+  any tool, in an empty temporary folder, so text in an Issue cannot make it read files or run commands.
 - Readiness reads `claude auth status` only to know whether you are signed in; the account it prints is never shown
   or logged.
 - The Factory itself only runs an allowlisted set of git commands (no tag, merge, rebase or reset; `apply`, `commit`

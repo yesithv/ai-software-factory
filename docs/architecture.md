@@ -6,7 +6,7 @@ A modular monolith with ports and adapters (Flask, SQLite, Jinja). Providers are
 interfaces.
 
 ```
-GitHub (read) ──► services ──► Ollama (local model)
+GitHub (read) ──► services ──► Ollama (local model), Claude Code or Copilot CLI (analysis)
                      │  ├────► Claude Code or Copilot CLI in an isolated worktree
                      │  └────► GitHub App writer (branch push, pull requests)
                      ▼
@@ -67,12 +67,13 @@ The pages poll `GET /api/runs?ids=…` and `GET /api/runs/<id>` (read-only JSON)
 
 ## Database
 
-SQLite with WAL mode and foreign keys, schema version 8 (see
+SQLite with WAL mode and foreign keys, schema version 9 (see
 [database upgrades](getting-started.md#database-upgrades)).
 
 | Table | Content |
 |---|---|
 | `projects` | Managed repositories |
+| `stage_models` | The provider and model chosen for each stage (analysis, development) |
 | `issue_snapshots` | The Issue text an analysis or Evidence Check was based on (a re-run linked to a proposal reuses that proposal's snapshot) |
 | `proposals` | AI analysis proposals |
 | `runs` | Execution history |

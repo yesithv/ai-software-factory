@@ -1,15 +1,17 @@
 from __future__ import annotations
 
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from pydantic import ValidationError
 
 from ..adapters.github_rest import SEARCH_PER_MINUTE_ANONYMOUS, SEARCH_PER_MINUTE_TOKEN
 from ..container import services
-from ..domain.errors import error_info
+from ..domain.errors import InputError, error_info
+from ..domain.stages import STAGE_ANALYSIS, STAGES
 from ..services.project_service import BOARD_FIELDS, form_errors
 from ._helpers import active_project
 
 bp = Blueprint("settings", __name__, url_prefix="/settings")
+CHOICE_LABELS = {"ollama": "Ollama", "claude": "Claude", "copilot": "GitHub Copilot"}
 
 
 @bp.get("/")
@@ -26,12 +28,41 @@ def _render(board_values: dict[str, str] | None = None, board_errors: dict[str, 
                         **{name: getattr(project, name) for name in BOARD_FIELDS}}
     search_rate = settings.github_search_max_per_minute or (
         SEARCH_PER_MINUTE_TOKEN if settings.github_token_configured else SEARCH_PER_MINUTE_ANONYMOUS)
+    models = svc.stage_models
+    stages = [{"key": stage, "title": title, "choice": models.choice(stage), "saved": models.is_saved(stage),
+               "groups": models.groups(stage)} for stage, title in STAGES.items()]
     readiness = svc.development.readiness(project) if project is not None else None
     pr_readiness = svc.pull_requests.readiness.last(project) if project is not None else None
     return render_template("settings.html", settings=settings, project=project, database_location=svc.db.location,
                            worker=svc.worker, board_values=board_values or {}, board_errors=board_errors or {},
-                           search_rate=search_rate, readiness=readiness, pr_readiness=pr_readiness,
+                           search_rate=search_rate, stages=stages, agent=models.agent(), readiness=readiness, pr_readiness=pr_readiness,
                            pr_config_problem=svc.pull_requests.readiness.config_problem()), status
+
+
+@bp.post("/models/<stage>")
+def save_stage_model(stage: str):
+    """Choose the provider and model of a stage for new runs, then check that they can be used (no model is called)."""
+    svc = services()
+    if stage not in STAGES:
+        abort(404)
+    try:
+        choice = svc.stage_models.save(stage, request.form.get("choice", ""), request.form.get("custom_model", ""))
+    except InputError as exc:
+        flash(exc.message, "error")
+        return redirect(url_for("settings.index", _anchor="stage-models"))
+    saved = f"{STAGES[stage]} now uses {choice.model_text} ({CHOICE_LABELS[choice.provider]})."
+    problem = None
+    if stage == STAGE_ANALYSIS:
+        health = svc.health.check_llm(force=True)
+        problem = None if health is None or health.ok else health.message
+    elif (project := active_project()) is not None:
+        readiness = svc.development.readiness(project, force=True)
+        problem = None if readiness.ok else readiness.reason
+    if problem:
+        flash(f"{saved} It is not ready yet: {problem}", "warning")
+    else:
+        flash(f"{saved} It applies to new executions.", "success")
+    return redirect(url_for("settings.index", _anchor="stage-models"))
 
 
 @bp.post("/check-pull-requests")
@@ -123,7 +154,7 @@ def test_github():
 
 @bp.post("/test-ollama")
 def test_ollama():
-    health = services().health.check_llm(force=True)
+    health = services().health.check_ollama()
     if health is None:
         flash("No language model provider is configured.", "error")
         return redirect(url_for("settings.index"))

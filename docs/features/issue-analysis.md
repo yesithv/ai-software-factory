@@ -2,7 +2,8 @@
 
 [Documentation index](../README.md)
 
-**Analyze** reads one Issue from GitHub and asks the local model (Ollama, `llama3.2:latest` by default) for a
+**Analyze** reads one Issue from GitHub and asks the model chosen in **Settings → Models by stage** (Ollama with
+`llama3.2:latest` at first) for a
 structured **proposal**, using the versioned prompt `issue-analysis/v1.1`. It runs in the background. The proposal
 is never treated as a confirmed requirement, and the original Issue is never changed.
 

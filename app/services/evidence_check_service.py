@@ -7,6 +7,7 @@ the analysis proposal it belongs to is never affected. Nothing is written to Git
 
 from __future__ import annotations
 
+import copy
 import re
 import time
 from datetime import datetime, timezone
@@ -67,6 +68,13 @@ class EvidenceCheckService:
         self._num_ctx = num_ctx
         self._max_attempts = max(1, max_attempts)
         self._clock = clock
+
+    def using(self, llm: LLMProvider) -> "EvidenceCheckService":
+        """The same service with another model; models with a larger context window get all the candidates."""
+        service = copy.copy(self)
+        service._llm = llm
+        service._num_ctx = getattr(llm, "context_tokens", self._num_ctx)
+        return service
 
     @property
     def prompt_version(self) -> str:

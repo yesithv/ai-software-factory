@@ -209,7 +209,7 @@
         {{ artifact_link(attempt.folder ~ "/prompt.md", "Prompt") }} ·
         {{ artifact_link(attempt.folder ~ "/stdout.log", "Agent output") }} ·
         {{ artifact_link(attempt.folder ~ "/stderr.log", "Errors (stderr)") }} ·
-        {{ artifact_link(attempt.folder ~ ("/session.jsonl" if agent.key == "claude" else "/session.md"), "Transcript") }} ·
+        {{ artifact_link(attempt.folder ~ ("/session.jsonl" if agent.executable == "claude" else "/session.md"), "Transcript") }} ·
         {{ artifact_link(attempt.folder ~ "/usage.json", "Usage") }}
       </p>
     </li>

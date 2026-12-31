@@ -52,7 +52,7 @@ Delivered:
 | v0.3 | Approved development with Copilot CLI (Slice 8), pull request to `dev` with a GitHub App bot (Slice 9) |
 | v0.4 | Promotion pull request from `dev` to `main` (Slice 10) |
 
-In development: Claude Code as a second coding agent, chosen in `.env`.
+In development: Claude Code as a coding agent, and the provider and model of each stage chosen in Settings.
 
 Next ideas (not committed): a persistent queue, better duplicate retrieval, prompt versions measured with the
 regression harness, signed commits, webhooks for pull request status and additional LLM providers.

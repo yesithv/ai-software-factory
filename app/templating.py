@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from .domain.coding_agents import analysis_label
+
 
 def _as_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
@@ -89,6 +91,7 @@ def register_template_helpers(app) -> None:
         SEARCHED_SOURCE_LABELS=SOURCE_LABELS,
         VALIDATION_FLAG_LABELS=VALIDATION_FLAG_LABELS,
         TOKEN_KIND_LABELS=TOKEN_KIND_LABELS,
+        analysis_label=analysis_label,
     )
 
 

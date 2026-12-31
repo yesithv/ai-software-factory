@@ -151,6 +151,10 @@ class CopilotCliRunner:
         self.model = model
         self.prompt_method = prompt_method
 
+    @property
+    def limit_text(self) -> str:
+        return f"{self.max_ai_credits} AI credits"
+
     def environment(self) -> dict[str, str]:
         return scrubbed_environment()
 

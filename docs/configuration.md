@@ -54,15 +54,36 @@ shown in the UI.
 
 The model is called with temperature 0 and a fixed seed. A dropped local connection is retried once.
 
+## Models by stage
+
+**Settings → Models by stage** chooses the provider and model of the *Issue analysis* (also used by the Evidence
+Check) and of *Development*. The choice is stored in the database and applies to new executions without a restart; an
+execution that is already queued or running keeps its model.
+
+| Provider | Analysis | Development | Models offered |
+|---|---|---|---|
+| Ollama | Local model | Claude Code with the local model; it needs tool use and a context window of at least 64k tokens (set it in Ollama) | The ones installed in Ollama |
+| Claude | Claude Code without tools, with your sign-in | Claude Code | `opus`, `sonnet`, `haiku`, `fable` (always the latest of each family) |
+| GitHub Copilot | Copilot CLI without tools, with your sign-in | Copilot CLI | The ones that `copilot help config` lists; your plan decides which ones work |
+
+*Another model name* accepts any other model of the selected provider. Saving also checks that the provider is
+installed (and, for Claude, signed in); no model is called. Ollama's `:cloud` models need `OLLAMA_ALLOW_REMOTE=true`,
+because they do not run on this PC. Until you save a choice, the analysis uses `OLLAMA_MODEL` and development uses
+`FACTORY_CODING_AGENT` and `FACTORY_CODING_MODEL`.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `FACTORY_ANALYSIS_TIMEOUT_SECONDS` | `300` | Limit for one answer of Claude or Copilot in the analysis (30-1800); Ollama uses `OLLAMA_TIMEOUT_SECONDS` |
+
 ## Approval and development
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `FACTORY_APPROVER_LOGIN` | `yesithv` | The only GitHub user whose Issue comments can approve, request changes or reject |
 | `FACTORY_WORKSPACES_DIR` | `<factory root>\..\factory-workspaces` | Managed clones, worktrees and run artifacts; must be absolute and outside this repository (the Factory refuses to start otherwise) |
-| `FACTORY_CODING_AGENT` | `copilot` | The coding agent: `copilot` (GitHub Copilot CLI) or `claude` (Claude Code) |
-| `FACTORY_CODING_AGENT_CMD` | `copilot` or `claude` | Executable of the chosen agent (name on PATH or full path) |
-| `FACTORY_CODING_MODEL` | CLI default (Copilot), `opus` (Claude) | Passed as `--model`. Model names differ between agents, so clear it when you change the agent |
+| `FACTORY_CODING_AGENT` | `copilot` | Starting agent, until you choose one in Settings: `copilot`, `claude` or `ollama` (Claude Code with a local model) |
+| `FACTORY_CODING_AGENT_CMD` | `copilot` or `claude` | Executable of the starting agent (name on PATH or full path) |
+| `FACTORY_CODING_MODEL` | CLI default (Copilot), `opus` (Claude), `OLLAMA_MODEL` (Ollama) | Starting model, until you choose one in Settings |
 | `FACTORY_CODING_MAX_AI_CREDITS` | `60` | Copilot only. Passed as `--max-ai-credits` (per agent attempt); 30 to 1000, because the Copilot CLI rejects values below 30 |
 | `FACTORY_CODING_MAX_BUDGET_USD` | `5` | Claude only. Passed as `--max-budget-usd` (per agent attempt); 0.5 to 100. Claude Code compares it with its own estimate at API prices, so spending can pass it slightly |
 | `FACTORY_CODING_TIMEOUT_SECONDS` | `1800` | Wall-clock limit per agent attempt (60-14400); the whole process tree is stopped |

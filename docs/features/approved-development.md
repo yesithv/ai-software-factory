@@ -3,8 +3,9 @@
 [Documentation index](../README.md)
 
 On an **Approved** proposal, the coding agent implements the change in an isolated worktree on this PC, and the
-Factory runs the project checks itself. Nothing is pushed or published by this step. `FACTORY_CODING_AGENT` in `.env`
-chooses the agent: `claude` (Claude Code, with the Opus model by default) or `copilot` (GitHub Copilot CLI, the default).
+Factory runs the project checks itself. Nothing is pushed or published by this step. **Settings →
+Models by stage** chooses the agent and its model: Claude Code, GitHub Copilot CLI, or Claude Code with a local Ollama
+model ([details](../configuration.md#models-by-stage)).
 
 **Start Approved Development** is enabled when **Settings → Development readiness** passes (coding agent, Git and
 Flutter found, Claude Code signed in, workspaces folder valid), no development run is active and no earlier workspace of the Issue is left.
@@ -93,6 +94,8 @@ development runs of the Issue. The button is disabled while any development run 
 
 **Claude Code** counts against your Claude plan's usage limits, at most `FACTORY_CODING_MAX_BUDGET_USD` (default 5) per
 attempt. The amounts shown are its own estimates at API prices, not a bill.
+
+**Ollama** costs nothing, so there is no spending limit; the time limit still applies.
 
 **Copilot CLI** uses AI credits from your Copilot plan, at most `FACTORY_CODING_MAX_AI_CREDITS` (default 60)
 per attempt. For example, the first manual trial on Run For Win Issue #94 (3 files, +35 −23, one session) used

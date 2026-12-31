@@ -65,13 +65,13 @@
       <li>
         {% if llm_health and llm_health.ok %}
           <span class="status-dot status-ok" aria-hidden="true"></span>
-          <span><strong>Ollama</strong> — Connected ({{ llm_health.model }})</span>
+          <span><strong>{{ analysis_label(llm_health.provider) }}</strong> — {{ "Connected" if llm_health.base_url else "Ready" }} ({{ llm_health.model }})</span>
         {% elif llm_health %}
           <span class="status-dot status-error" aria-hidden="true"></span>
-          <span><strong>Ollama</strong> — {{ llm_health.message }}</span>
+          <span><strong>{{ analysis_label(llm_health.provider) }}</strong> — {{ llm_health.message }}</span>
         {% else %}
           <span class="status-dot status-unknown" aria-hidden="true"></span>
-          <span><strong>Ollama</strong> — Not configured</span>
+          <span><strong>Analysis model</strong> — Not configured</span>
         {% endif %}
       </li>
       <li>{{ worker_status(worker) }}</li>
@@ -204,7 +204,7 @@
   <div class="card-header"><h2>Factory pipeline</h2></div>
   <ol class="pipeline">
     <li class="pipeline-step is-available"><span class="step-title">GitHub Issue</span><span class="step-text">Read from GitHub (read-only)</span>{{ ui.badge("Available", "success") }}</li>
-    <li class="pipeline-step is-available"><span class="step-title">AI analysis</span><span class="step-text">Local LLM proposal, run in the background</span>{{ ui.badge("Available", "success") }}</li>
+    <li class="pipeline-step is-available"><span class="step-title">AI analysis</span><span class="step-text">AI proposal, run in the background</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step is-available"><span class="step-title">Evidence check</span><span class="step-text">Possible duplicates, resolved work and GitHub links (read-only)</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step is-available"><span class="step-title">Human approval</span><span class="step-text">Your Issue comment, verified by the Factory (read-only)</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step is-available"><span class="step-title">Automated development</span><span class="step-text">Coding agent in an isolated worktree; checks run by the Factory</span>{{ ui.badge("Available", "success") }}</li>

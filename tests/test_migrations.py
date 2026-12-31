@@ -15,8 +15,9 @@ from app.db.approvals import SqlApprovalStore
 from app.db.database import SCHEMA_VERSION, Database
 from app.db.evidence import SqlEvidenceStore
 from app.db.migrations import (migrate_1_to_2, migrate_2_to_3, migrate_3_to_4, migrate_4_to_5, migrate_5_to_6,
-                               migrate_6_to_7, migrate_7_to_8)
+                               migrate_6_to_7, migrate_7_to_8, migrate_8_to_9)
 from app.db.development import SqlDevelopmentStore
+from app.db.stage_models import SqlStageModelStore
 from app.db.projects import SqlProjectRepository
 from app.db.promotions import SqlPromotionStore
 from app.db.proposals import SqlProposalStore
@@ -76,7 +77,7 @@ def test_fixture_is_a_v01_database():
 def test_migration_preserves_every_v01_row_and_backs_up_first(migrated):
     path, db, before, backup = migrated
     after = snapshot(path)
-    assert before["version"] == 1 and after["version"] == SCHEMA_VERSION == 8
+    assert before["version"] == 1 and after["version"] == SCHEMA_VERSION == 9
     assert after["counts"] == before["counts"] == {"projects": 2, "issue_snapshots": 3, "proposals": 3, "runs": 5}
     assert after["proposals"] == before["proposals"]  # payloads byte-for-byte identical
     assert after["runs"] == before["runs"] and after["snapshots"] == before["snapshots"]
@@ -488,10 +489,10 @@ def test_migration_6_to_7_adds_promotions_and_the_production_site_url(tmp_path):
     db.dispose()
 
 
-# ---------------------------------------------------------------- v7 -> v8 (Claude Code's cost estimate)
+# ---------------------------------------------------------------- v7 -> v9 (Claude Code's cost estimate, models by stage)
 
 
-def test_migration_7_to_8_adds_the_estimated_cost_and_keeps_development_runs(tmp_path):
+def test_migrations_7_to_9_add_the_estimated_cost_and_the_stage_models(tmp_path):
     path = v06_database(tmp_path)
     db = Database(f"sqlite:///{path.as_posix()}")
     with db.engine.begin() as connection:
@@ -508,5 +509,7 @@ def test_migration_7_to_8_adds_the_estimated_cost_and_keeps_development_runs(tmp
     assert db.init_schema() is None  # idempotent
     with db.engine.begin() as connection:
         migrate_7_to_8(connection)
+        migrate_8_to_9(connection)
     assert _development_columns(path).count("estimated_cost_usd") == 1
+    assert SqlStageModelStore(db).get("analysis") is None
     db.dispose()

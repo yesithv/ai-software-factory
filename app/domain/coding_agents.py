@@ -1,6 +1,7 @@
-"""The coding agents the Factory can use for approved development, and how the UI names them.
+"""The coding agents the Factory can use, and how the UI names them.
 
-`FACTORY_CODING_AGENT` chooses one for new runs; `runs.provider` keeps the one that each run used.
+The owner chooses one per stage in Settings (see `services/stage_models.py`); `runs.provider` keeps the one that each
+run used.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class CodingAgentInfo:
-    key: str  # value of FACTORY_CODING_AGENT
+    key: str  # value of FACTORY_CODING_AGENT, and of the choice stored per stage
     provider: str  # stored in runs.provider
     label: str
     tool_name: str  # name in the readiness checks
@@ -32,7 +33,20 @@ CLAUDE = CodingAgentInfo(
               "not a bill",
     default_model="opus",
 )
-CODING_AGENTS = {agent.key: agent for agent in (COPILOT, CLAUDE)}
+# Development with a local model: Claude Code talks to Ollama's Anthropic-compatible API instead of Anthropic.
+OLLAMA = CodingAgentInfo(
+    key="ollama", provider="claude-code-ollama", label="Claude Code with Ollama", tool_name="Claude Code",
+    executable="claude", sign_in="start Ollama",
+    cost_note="Runs on this PC with Ollama and costs nothing. It needs a model that can use tools and a context window "
+              "of at least 64k tokens; small models rarely finish a change",
+)
+CODING_AGENTS = {agent.key: agent for agent in (COPILOT, CLAUDE, OLLAMA)}
+ANALYSIS_LABELS = {COPILOT.provider: COPILOT.label, CLAUDE.provider: CLAUDE.label}
+
+
+def analysis_label(provider: str | None) -> str:
+    """The name of an analysis provider."""
+    return ANALYSIS_LABELS.get(provider or "", "Ollama")
 
 
 def agent_for_provider(provider: str | None) -> CodingAgentInfo:

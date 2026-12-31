@@ -392,6 +392,20 @@ def _block_processes(request, monkeypatch):
     monkeypatch.setattr(process_module, "ALLOWED_EXECUTABLES_FOR_TESTS", allowed)
 
 
+COPILOT_HELP = """Configuration Settings:
+
+  `mode`: something else.
+    - "manual"
+
+  `model`: AI model to use for Copilot CLI.
+    - "claude-sonnet-5.5"
+    - "gpt-6-sol"
+
+  `theme`: colors.
+    - "dark"
+"""
+
+
 class FakeProcessRunner:
     """Scripted ProcessRunner. Handlers are keyed by executable name (git, copilot, claude, flutter) and receive a Call;
     they return a ProcessResult or (exit_code, stdout). Unscripted commands succeed with empty output."""
@@ -422,6 +436,8 @@ class FakeProcessRunner:
         handler = self.handlers.get(stem)
         if args[1:2] == ["--version"]:
             outcome = (0, self.versions.get(stem, ""))
+        elif args[1:] == ["help", "config"]:
+            outcome = (0, COPILOT_HELP)
         elif handler is not None:
             outcome = handler(call)
         else:
