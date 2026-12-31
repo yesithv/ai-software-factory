@@ -91,6 +91,8 @@ schema version (9):
 | 4 → 5 | Feedback-round columns (`parent_run_id`, `feedback`, `feedback_round`) on `development_runs` |
 | 5 → 6 | The `pull_requests` table and the projects' `dev_site_url` column (filled for Run For Win) |
 | 6 → 7 | The `promotions` table and the projects' `stable_site_url` column (filled for Run For Win) |
+| 7 → 8 | The `estimated_cost_usd` column on `development_runs` (Claude Code) |
+| 8 → 9 | The `stage_models` table: the provider and model chosen for each stage |
 
 - Before changing anything, the Factory copies the database with SQLite's online backup API to
   `instance\backups\factory.v<old version>.<UTC timestamp>.db`. Backups are never deleted automatically.
