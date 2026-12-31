@@ -11,7 +11,9 @@
 | Ollama | recent | <https://ollama.com/download>, running on `http://127.0.0.1:11434` |
 | Model | `llama3.2:latest` | `ollama pull llama3.2` (about 2 GB) |
 | Git | 2.x | required for approved development (managed clone and worktrees); also used to version the Factory |
-| GitHub Copilot CLI | 1.0.129 tested | required for approved development: install it, run `copilot` once in a terminal and sign in with `/login`. Uses AI credits from your Copilot plan |
+| Coding agent | one of the two | required for approved development; choose it with `FACTORY_CODING_AGENT` in `.env` |
+| – Claude Code | 2.1.248+ | `winget install Anthropic.ClaudeCode` (or see <https://code.claude.com/docs/en/setup>), run `claude` once in a terminal and sign in with your Claude plan. Counts against the plan's usage limits. Needs Git for Windows (Git Bash) to run the project checks |
+| – GitHub Copilot CLI | 1.0.129 tested | install it, run `copilot` once in a terminal and sign in with `/login`. Uses AI credits from your Copilot plan |
 | Flutter SDK | 3.x on PATH | required to develop Flutter projects (the checks run `flutter pub get`, `flutter analyze` and `flutter test`) |
 | GitHub token | recommended | a **classic** personal access token with **only** `read:project`; anonymous access works for public repositories (60 requests per hour, 10 searches per minute) but has no Project status |
 | GitHub App | required for pull requests and promotions | your own App with Contents and Pull requests (Read and write), installed only on the managed repository; see [GitHub App setup](features/pull-requests.md#github-app-setup) |
@@ -33,16 +35,18 @@ Copy-Item .env.example .env
 ollama pull llama3.2
 ollama list          # llama3.2:latest must be listed
 
-# 4. For approved development: sign in to GitHub Copilot CLI once, and check the tools
-copilot              # then type /login, follow the browser sign-in, and /exit
-copilot --version
+# 4. For approved development: sign in to your coding agent once, and check the tools
+claude               # Claude Code: follow the browser sign-in, then /exit
+claude auth status   # "loggedIn": true
+# or, with GitHub Copilot CLI: copilot, then /login and /exit; copilot --version
 git --version
 flutter --version
 ```
 
 Run the `pip install` command again after you update the Factory, so that new dependencies are installed.
 
-The Factory never gives its own `GITHUB_TOKEN` to the Copilot CLI, so the CLI always uses this `/login`. Managed
+The Factory never gives its own `GITHUB_TOKEN` (or an `ANTHROPIC_API_KEY`) to the coding agent, so the CLI always uses this sign-in.
+To use Claude Code, set `FACTORY_CODING_AGENT=claude` in `.env` and restart the Factory. Managed
 clones and worktrees go to `FACTORY_WORKSPACES_DIR` (default: the folder `factory-workspaces` next to this
 repository); **Settings → Development readiness** shows whether everything was found.
 

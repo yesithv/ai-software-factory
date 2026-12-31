@@ -1,5 +1,5 @@
-"""Readiness of this PC for approved development: Copilot CLI, git and the project's toolchain, plus the workspaces
-folder. Results are cached for a few minutes because the checks start processes."""
+"""Readiness of this PC for approved development: the coding agent's CLI (installed and, when it can be
+checked, signed in), git and the project's toolchain, plus the workspaces folder. Results are cached for a few minutes because the checks start processes."""
 
 from __future__ import annotations
 
@@ -85,7 +85,7 @@ class ReadinessProbe:
     def _probe(self, stack: str, profile: StackProfile | None) -> Readiness:
         env = scrubbed_environment()
         cwd = Path.home()
-        tools = [self._copilot(env, cwd), self._git_status(env, cwd)]
+        tools = [self._coding_agent(env, cwd), self._git_status(env, cwd)]
         if profile is not None:
             tools.append(self._flutter(env, cwd) if profile.tool == "flutter" else
                          ToolStatus(profile.tool, False, message=f"{profile.tool} is not supported."))
@@ -105,17 +105,22 @@ class ReadinessProbe:
             log.warning("Readiness check of %s failed", name, extra={"error_class": exc.__class__.__name__})
             return ToolStatus(name, False, message=f"The check failed ({exc.__class__.__name__}).")
 
-    def _copilot(self, env: dict[str, str], cwd: Path) -> ToolStatus:
+    def _coding_agent(self, env: dict[str, str], cwd: Path) -> ToolStatus:
+        info = self._agent.info
+
         def probe() -> ToolStatus:
             path = self._runner.which(self._agent.executable, env)
             if path is None:
-                return ToolStatus("Copilot CLI", False, message=f"{self._agent.executable} was not found on PATH. "
-                                  "Install GitHub Copilot CLI and sign in with /login.")
+                return ToolStatus(info.tool_name, False, message=f"{self._agent.executable} was not found on PATH. "
+                                  f"Install {info.label}, then {info.sign_in}.")
             version = self._agent.version(cwd)
             if version is None:
-                return ToolStatus("Copilot CLI", False, path=path, message="copilot --version failed.")
-            return ToolStatus("Copilot CLI", True, version=version, path=path)
-        return self._safe("Copilot CLI", probe)
+                return ToolStatus(info.tool_name, False, path=path, message=f"{info.executable} --version failed.")
+            problem = self._agent.problem(cwd, version)
+            if problem is not None:
+                return ToolStatus(info.tool_name, False, version=version, path=path, message=problem)
+            return ToolStatus(info.tool_name, True, version=version, path=path)
+        return self._safe(info.tool_name, probe)
 
     def _git_status(self, env: dict[str, str], cwd: Path) -> ToolStatus:
         def probe() -> ToolStatus:

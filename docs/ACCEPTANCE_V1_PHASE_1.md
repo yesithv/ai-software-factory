@@ -66,7 +66,7 @@ until the owner fixes the cause.
 | Missing token or GitHub App configuration | Pass | Blocked, with the setting to fix | `test_without_a_token_or_scope_project_status_is_unavailable_and_github_is_not_asked`, `test_settings_readiness_without_configuration` |
 | Ollama not available | Pass | Recoverable: the error is recorded, analyze again | `test_llm_failure_is_recorded_with_code_and_no_proposal`, `test_complete_json_maps_failures_to_error_codes` |
 | Agent fails or times out | Pass | Recoverable: feedback round, or discard and start again | `test_an_agent_error_fails_the_run`, `test_an_agent_timeout_stops_the_run_without_checks` |
-| Agent not signed in | **Partial G5** | The run fails with the steps to fix it, but readiness only checks that the CLI is installed | `test_an_agent_without_a_sign_in_fails_with_the_steps_to_fix_it` |
+| Agent not signed in | Pass (Claude Code), **Partial G5** (Copilot CLI) | Claude Code: blocked before the run starts. Copilot CLI: the run fails with the steps to fix it, because the CLI has no command that reports its sign-in | `test_a_signed_out_claude_never_starts_a_run`, `test_an_agent_without_a_sign_in_fails_with_the_steps_to_fix_it` |
 | GitHub rate limit | Pass | Recoverable: nothing is written, try again later | `test_rate_limit_that_persists_or_needs_a_long_wait_is_reported`, `test_a_rate_limit_before_the_pull_request_writes_nothing_and_can_be_retried` |
 | Refused pull request message | **Gap G3** | It always says "Nothing was pushed", even after an earlier push | `test_a_refusal_never_denies_an_earlier_push` |
 
@@ -89,13 +89,13 @@ until the owner fixes the cause.
 | G4 | High | Refuse to discard or start while the agent of an interrupted run is alive | TD-34 | [#4](https://github.com/yesithv/ai-software-factory/issues/4) |
 | G2 | Medium | Show in the preview how many commits `dev` moved | TD-47 | [#5](https://github.com/yesithv/ai-software-factory/issues/5) |
 | G3 | Medium | Say exactly what was and was not pushed | TD-64 | [#6](https://github.com/yesithv/ai-software-factory/issues/6) |
-| G5 | Medium | Check the agent's sign-in in readiness | TD-65 | [#7](https://github.com/yesithv/ai-software-factory/issues/7) |
+| G5 | Medium | Check the agent's sign-in in readiness (done for Claude Code) | TD-65 | [#7](https://github.com/yesithv/ai-software-factory/issues/7) |
 
 ## Not verified
 
 - The fields of the real GitHub Project: reading them needs the owner's `read:project` token. Use
   **Settings → Test GitHub Project access**.
-- Live Ollama, Copilot CLI and GitHub App calls: they were not run in this audit. The evidence is the real cycle above.
+- Live Ollama, Claude Code, Copilot CLI and GitHub App calls: they were not run in this audit. The evidence is the real cycle above.
 - The appearance of the UI: only its content is tested (TD-21).
 
 ## How to reproduce

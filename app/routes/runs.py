@@ -5,6 +5,7 @@ import re
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
 from ..container import services
+from ..domain.coding_agents import agent_for_provider
 from ..domain.errors import FactoryError
 from ..domain.states import ACTIVE_STATES, RunState
 from ..schemas.development import MAX_FEEDBACK_CHARS
@@ -93,7 +94,8 @@ def _development_detail(run):
         artifact_names={item.name for item in artifacts},
         summary=development.agent_summary(record) if record and not run.is_active else None,
         diff=development.diff_text(record) if record and not run.is_active else None,
-        max_ai_credits=development.settings.coding_max_ai_credits,
+        agent=agent_for_provider(run.provider), next_agent=development.settings.coding_agent_info,
+        limit_text=development.settings.coding_limit_text,
         max_attempts=development.settings.coding_max_attempts,
         history=development.history(run) if record else None,
         can_feedback=can_feedback,

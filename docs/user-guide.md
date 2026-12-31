@@ -77,5 +77,5 @@ The effective configuration (secrets are never shown) and these checks:
 | Ollama (local LLM) | **Test Ollama connection** |
 | GitHub Project (read-only) | Project URL and field names of the active project; **Test GitHub Project access** |
 | Evidence check | The search and model limits |
-| Development readiness | Copilot CLI, Git and Flutter versions, workspaces folder, AI credit limit; **Check development readiness** |
+| Development readiness | Coding agent (with its sign-in, for Claude Code), Git and Flutter versions, workspaces folder, spending limit; **Check development readiness** |
 | Pull request readiness | GitHub App, key file path, installation and permissions; **Check** reads them from GitHub |

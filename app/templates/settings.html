@@ -126,7 +126,7 @@
         {% if worker.is_running %}{{ ui.badge("Running", "success") }}{% elif worker.autostart %}{{ ui.badge("Starts on demand", "neutral") }}{% else %}{{ ui.badge("Stopped", "danger") }}{% endif %}
         <span class="muted small">One analysis at a time · {{ worker.pending }} waiting · queue capacity {{ worker.capacity }}. Pending work is marked as interrupted if the Factory restarts.</span>
       </dd></div>
-      <div><dt>Coding agent</dt><dd>GitHub Copilot CLI <span class="muted small">See Development readiness</span></dd></div>
+      <div><dt>Coding agent</dt><dd>{{ settings.coding_agent_info.label }} <span class="muted small"><code>FACTORY_CODING_AGENT</code> · See Development readiness</span></dd></div>
     </dl>
   </section>
 
@@ -139,15 +139,15 @@
     <dl class="meta-list">
       {% for tool in readiness.tools %}
       <div><dt>{{ tool.name }}</dt><dd>
-        {% if tool.found %}{{ ui.badge("Found", "success") }} <code>{{ tool.version }}</code>{% else %}{{ ui.badge("Missing", "danger") }} <span class="small">{{ tool.message }}</span>{% endif %}
+        {% if tool.found %}{{ ui.badge("Found", "success") }} <code>{{ tool.version }}</code>{% else %}{{ ui.badge("Not ready" if tool.version else "Missing", "danger") }} <span class="small">{{ tool.message }}</span>{% endif %}
         {% if tool.path %}<span class="muted small cell-sub"><code class="path">{{ tool.path }}</code></span>{% endif %}
       </dd></div>
       {% endfor %}
       <div><dt>Workspaces folder</dt><dd><code class="path">{{ readiness.workspaces_dir }}</code> {% if readiness.workspaces_problem %}{{ ui.badge("Invalid", "danger") }} <span class="small">{{ readiness.workspaces_problem }}</span>{% else %}{{ ui.badge("Valid", "success") }}{% endif %} <span class="muted small cell-sub"><code>FACTORY_WORKSPACES_DIR</code>, outside the Factory repository</span></dd></div>
       <div><dt>Project checks</dt><dd>{% if readiness.profile %}{% for name in readiness.profile.check_names %}<code>{{ name }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% else %}<span class="muted">Stack {{ readiness.stack }} is not supported yet</span>{% endif %}</dd></div>
-      <div><dt>AI credit limit</dt><dd>{{ settings.coding_max_ai_credits }} per agent attempt <span class="muted small"><code>FACTORY_CODING_MAX_AI_CREDITS</code></span></dd></div>
+      <div><dt>Spending limit</dt><dd>{{ settings.coding_limit_text }} per agent attempt <span class="muted small"><code>{{ "FACTORY_CODING_MAX_BUDGET_USD" if settings.coding_agent == "claude" else "FACTORY_CODING_MAX_AI_CREDITS" }}</code></span></dd></div>
       <div><dt>Agent attempts</dt><dd>{{ settings.coding_max_attempts }} per run <span class="muted small"><code>FACTORY_CODING_MAX_ATTEMPTS</code></span></dd></div>
-      <div><dt>Model</dt><dd>{{ settings.coding_model or "CLI default" }} <span class="muted small"><code>FACTORY_CODING_MODEL</code></span></dd></div>
+      <div><dt>Model</dt><dd>{{ settings.coding_model_name or "CLI default" }} <span class="muted small"><code>FACTORY_CODING_MODEL</code></span></dd></div>
       <div><dt>Time limits</dt><dd>{{ settings.coding_timeout_s }} s per agent attempt, {{ settings.check_timeout_s }} s per check</dd></div>
       <div><dt>Last checked</dt><dd>{{ readiness.checked_at|utc }}</dd></div>
     </dl>
@@ -157,7 +157,7 @@
     </form>
     <details class="help">
       <summary>How development runs work</summary>
-      <p>Install GitHub Copilot CLI and sign in once with <code>/login</code> in a terminal; Git and Flutter must be on PATH. The Factory never passes its own GitHub token to the agent, so the CLI uses your sign-in. Each run uses AI credits from your Copilot plan. Changes stay uncommitted in a worktree under the workspaces folder; nothing is pushed until you open a pull request.</p>
+      <p>Install {{ settings.coding_agent_info.label }} and sign in once with <code>/login</code> in a terminal; Git and Flutter must be on PATH. The Factory never passes its own GitHub token or an API key to the agent, so the CLI uses your sign-in. {{ settings.coding_agent_info.cost_note }}. To use another agent, set <code>FACTORY_CODING_AGENT</code> to <code>copilot</code> or <code>claude</code> in <code>.env</code> and restart. Changes stay uncommitted in a worktree under the workspaces folder; nothing is pushed until you open a pull request.</p>
     </details>
     {% else %}
     <p class="muted">No active project.</p>

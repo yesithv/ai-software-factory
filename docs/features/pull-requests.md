@@ -43,7 +43,7 @@ for Run For Win). The [promotion](promotion.md) adds one more pull request. The 
 
 The description has the summary and acceptance criteria (from the approved proposal and the Issue's *Acceptance
 criteria* list), changed files, the checks the Factory ran with durations, the agent's assumptions (escaped, at most
-2,000 characters), the approval (hash, comment link, verification time), the Issue's AI credits, the provenance
+2,000 characters), the approval (hash, comment link, verification time), the Issue's development cost, the provenance
 (run, base SHA, diff SHA-256), `Refs #<n>` and the line "Opened by AI Software Factory. Requires human review; the
 Factory never merges." It is limited to 60,000 characters; untrusted text gets no @mentions, `#` references or
 closing keywords.

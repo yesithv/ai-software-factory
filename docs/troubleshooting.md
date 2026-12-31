@@ -15,9 +15,9 @@
 | Runs marked *Interrupted* | The server stopped while they were queued or running; analyze the Issue again |
 | A `/approve` comment is listed under *Ignored commands* | Read the reason: post a **new** comment (edited comments never count), use the hash of the current proposal, and comment with the `FACTORY_APPROVER_LOGIN` account |
 | Approval shows *Stale* | The Issue was edited or closed after the analysis. Analyze it again and approve the new hash |
-| **Start Approved Development** is disabled with *Not ready* | Open **Settings → Development readiness**: install the missing tool, sign in with `copilot` then `/login`, and click **Check development readiness** |
+| **Start Approved Development** is disabled with *Not ready* | Open **Settings → Development readiness**: install the missing tool, sign in with `claude` or `copilot` (then `/login`), and click **Check development readiness** |
 | Development refused: *The workspace of execution #N still exists* | Open that execution and click **Discard workspace** (its logs and diff are kept), then start again |
-| Development failed with `CODING_AGENT_FAILED` | Open **Errors (stderr)** of the attempt: sign-in, quota and AI credit limit messages appear there. Check that `copilot` works in a terminal |
+| Development failed with `CODING_AGENT_FAILED` | Open **Errors (stderr)** of the attempt: sign-in, quota and spending limit messages appear there. Check that `claude` or `copilot` works in a terminal. If it reached the spending limit, raise `FACTORY_CODING_MAX_BUDGET_USD` (Claude) or `FACTORY_CODING_MAX_AI_CREDITS` (Copilot) |
 | Development failed with `CHECKS_FAILED` | Read the check logs on the run page; the agent had `FACTORY_CODING_MAX_ATTEMPTS` sessions to fix them |
 | **Discard workspace** fails | Windows cannot delete the folder while a program uses it: press `q` in the terminal running `flutter run`, close terminals whose current folder is inside the worktree, then click **Discard workspace** again |
 | **Open pull request** is disabled | Read the reason under the button. *Not configured*: set the two App variables and restart. A later succeeded run of the same approval must be published instead |

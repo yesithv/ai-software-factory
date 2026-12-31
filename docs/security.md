@@ -62,9 +62,14 @@ never with your account.
 
 - It starts only after the approval is verified again from GitHub, works in a worktree outside this repository and
   gets an allowlisted environment: `GITHUB_TOKEN`, `GH_TOKEN`, `COPILOT_GITHUB_TOKEN` and any variable whose name
-  contains TOKEN, SECRET, PASSWORD or KEY are never passed.
-- It may read and write files and run `flutter`/`dart`; git and gh are denied, the built-in GitHub MCP server is
-  disabled and permission-widening flags are refused by a guard.
+  contains TOKEN, SECRET, PASSWORD or KEY are never passed. That includes `ANTHROPIC_API_KEY`: Claude Code uses your own sign-in.
+- It may read and write files and run `flutter`/`dart`; git and gh are denied, MCP servers are
+  disabled and permission-widening flags are refused by a guard. Claude Code cannot use the web and its file tools are confined to the worktree
+  ([Agent permissions](features/approved-development.md#agent-permissions)).
+- The Issue, the approved proposal and the project files the agent reads are sent to the provider of the chosen agent
+  (Anthropic or GitHub).
+- Readiness reads `claude auth status` only to know whether you are signed in; the account it prints is never shown
+  or logged.
 - The Factory itself only runs an allowlisted set of git commands (no tag, merge, rebase or reset; `apply`, `commit`
   and the single guarded `push` only when you open a pull request).
 - The diff secret scan refuses `ghp_`, `github_pat_`, `ghs_`, `Authorization:`, `-----BEGIN` blocks and private

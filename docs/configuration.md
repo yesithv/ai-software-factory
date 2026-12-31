@@ -60,9 +60,11 @@ The model is called with temperature 0 and a fixed seed. A dropped local connect
 |---|---|---|
 | `FACTORY_APPROVER_LOGIN` | `yesithv` | The only GitHub user whose Issue comments can approve, request changes or reject |
 | `FACTORY_WORKSPACES_DIR` | `<factory root>\..\factory-workspaces` | Managed clones, worktrees and run artifacts; must be absolute and outside this repository (the Factory refuses to start otherwise) |
-| `FACTORY_CODING_AGENT_CMD` | `copilot` | Copilot CLI executable |
-| `FACTORY_CODING_MODEL` | empty (CLI default) | Passed as `--model` when set |
-| `FACTORY_CODING_MAX_AI_CREDITS` | `60` | Passed as `--max-ai-credits` (per agent attempt); 30 to 1000, because the Copilot CLI rejects values below 30 |
+| `FACTORY_CODING_AGENT` | `copilot` | The coding agent: `copilot` (GitHub Copilot CLI) or `claude` (Claude Code) |
+| `FACTORY_CODING_AGENT_CMD` | `copilot` or `claude` | Executable of the chosen agent (name on PATH or full path) |
+| `FACTORY_CODING_MODEL` | CLI default (Copilot), `opus` (Claude) | Passed as `--model`. Model names differ between agents, so clear it when you change the agent |
+| `FACTORY_CODING_MAX_AI_CREDITS` | `60` | Copilot only. Passed as `--max-ai-credits` (per agent attempt); 30 to 1000, because the Copilot CLI rejects values below 30 |
+| `FACTORY_CODING_MAX_BUDGET_USD` | `5` | Claude only. Passed as `--max-budget-usd` (per agent attempt); 0.5 to 100. Claude Code compares it with its own estimate at API prices, so spending can pass it slightly |
 | `FACTORY_CODING_TIMEOUT_SECONDS` | `1800` | Wall-clock limit per agent attempt (60-14400); the whole process tree is stopped |
 | `FACTORY_CODING_MAX_ATTEMPTS` | `2` | Agent attempts per development run (1-5); a retry gets the failed check output |
 | `FACTORY_CHECK_TIMEOUT_SECONDS` | `900` | Limit per project check (30-7200) |

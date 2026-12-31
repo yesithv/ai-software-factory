@@ -1,8 +1,8 @@
-"""Allowlisted environment for every process a development run starts (git, the Copilot CLI and project checks).
+"""Allowlisted environment for every process a development run starts (git, the coding agent and project checks).
 
 Nothing else from the Factory's environment is passed on. In particular GITHUB_TOKEN, GH_TOKEN and
 COPILOT_GITHUB_TOKEN never reach the coding agent, so the Copilot CLI uses the owner's own `/login` credentials
-(TD-12), and the project's code (run by `flutter test`) never sees a Factory secret.
+(TD-12). ANTHROPIC_API_KEY is not passed either: Claude Code uses the owner's own sign-in. And the project's code (run by `flutter test`) never sees a Factory secret.
 """
 
 from __future__ import annotations
@@ -16,13 +16,19 @@ ALLOWED_NAMES = frozenset({
     "LOCALAPPDATA", "TEMP", "TMP", "PROGRAMDATA", "NUMBER_OF_PROCESSORS", "OS",
 })
 ALLOWED_PREFIXES = ("PROGRAMFILES", "PROCESSOR_")
-# Passed only when present: the Flutter/Java toolchain, the Copilot CLI's own home folder (where its /login
-# lives when moved) and an extra CA bundle for TLS-inspecting networks. All of them are paths, never secrets.
-OPTIONAL_NAMES = frozenset({"PUB_CACHE", "FLUTTER_ROOT", "JAVA_HOME", "COPILOT_HOME", "NODE_EXTRA_CA_CERTS"})
+# Passed only when present: the Flutter/Java toolchain, the agents' own home folders (where their
+# /login lives when moved), Git Bash for Claude Code and an extra CA bundle for TLS-inspecting networks. All of them are paths, never secrets.
+OPTIONAL_NAMES = frozenset({"PUB_CACHE", "FLUTTER_ROOT", "JAVA_HOME", "COPILOT_HOME", "NODE_EXTRA_CA_CERTS",
+                            "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH"})
 FORBIDDEN_WORDS = ("TOKEN", "SECRET", "PASSWORD", "KEY")
 
 # Extra variables for git: never prompt for credentials (the managed clone is read anonymously).
 GIT_EXTRA = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+
+# Extra variables for Claude Code: commands run only through the Bash tool (the PowerShell tool has rules of its own),
+# `flutter test` can take up to 10 minutes, and the CLI does not update itself in the middle of a run.
+CLAUDE_EXTRA = {"CLAUDE_CODE_USE_POWERSHELL_TOOL": "0", "DISABLE_AUTOUPDATER": "1",
+                "BASH_DEFAULT_TIMEOUT_MS": "600000", "BASH_MAX_TIMEOUT_MS": "600000"}
 
 # Only the pull request steps (Slice 9) set these, and only for git: the bot identity of the commit, and git
 # configuration passed through the environment (GIT_CONFIG_VALUE_<n> can hold the installation token, so it never
@@ -44,7 +50,7 @@ def scrubbed_environment(source: Mapping[str, str] | None = None, *,
     source = os.environ if source is None else source
     env = {name: value for name, value in source.items() if is_allowed_name(name)}
     for name, value in (extra or {}).items():
-        if not is_allowed_name(name) and name not in GIT_EXTRA:
+        if not is_allowed_name(name) and name not in GIT_EXTRA and name not in CLAUDE_EXTRA:
             raise ValueError(f"{name} cannot be passed to a development process.")
         env[name] = value
     return env

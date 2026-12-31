@@ -18,7 +18,7 @@ Start with the [project overview](../README.md). This folder has the detail.
 | [Issue analysis](features/issue-analysis.md) | The AI proposal and the checks applied to it |
 | [Evidence Check](features/evidence-check.md) | Possible duplicates, resolved work and GitHub links |
 | [Approval Gate](features/approval-gate.md) | `/approve`, `/changes`, `/reject` and verification |
-| [Approved development](features/approved-development.md) | Copilot CLI in an isolated worktree, checks, feedback |
+| [Approved development](features/approved-development.md) | Claude Code or Copilot CLI in an isolated worktree, checks, feedback |
 | [Pull requests](features/pull-requests.md) | The GitHub App, the push and the pull request to `dev` |
 | [Promotion](features/promotion.md) | The pull request from `dev` to `main` |
 

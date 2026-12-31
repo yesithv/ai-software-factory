@@ -7,7 +7,7 @@ interfaces.
 
 ```
 GitHub (read) ──► services ──► Ollama (local model)
-                     │  ├────► Copilot CLI in an isolated worktree
+                     │  ├────► Claude Code or Copilot CLI in an isolated worktree
                      │  └────► GitHub App writer (branch push, pull requests)
                      ▼
                SQLite (instance\factory.db)
@@ -33,7 +33,7 @@ app/
                 approval_service, project_status_service, execution, scheduler + worker, issues, projects, health
   services/development/
                 process (argument lists, timeouts that kill the tree), env (allowlisted environment), git (command
-                guard), workspace (managed clone, worktrees, diff), agent (Copilot CLI flags), checks (stack
+                guard), workspace (managed clone, worktrees, diff), agent and claude_agent (CLI flags), checks (stack
                 profiles), guards (scope and secrets), images (GET-only downloads), readiness, service (start,
                 execute, discard)
   services/pull_request/
@@ -67,7 +67,7 @@ The pages poll `GET /api/runs?ids=…` and `GET /api/runs/<id>` (read-only JSON)
 
 ## Database
 
-SQLite with WAL mode and foreign keys, schema version 7 (see
+SQLite with WAL mode and foreign keys, schema version 8 (see
 [database upgrades](getting-started.md#database-upgrades)).
 
 | Table | Content |

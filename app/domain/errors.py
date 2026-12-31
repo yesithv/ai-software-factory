@@ -96,7 +96,7 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
     ),
     "DEVELOPMENT_NOT_READY": ErrorInfo(
         "This PC is not ready for development",
-        "Open Settings → Development readiness: install and sign in to GitHub Copilot CLI (/login), install Git and "
+        "Open Settings → Development readiness: install the coding agent and sign in to it, install Git and "
         "the project's toolchain, and set FACTORY_WORKSPACES_DIR to a folder outside the Factory repository.",
     ),
     "DEVELOPMENT_BUSY": ErrorInfo(
@@ -158,8 +158,8 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
     ),
     "CODING_AGENT_FAILED": ErrorInfo(
         "The coding agent failed",
-        "Read the agent's logs below (stderr shows sign-in, quota and AI credit limit errors). Check that "
-        "'copilot' works in a terminal and that you are signed in with /login, then discard the workspace and "
+        "Read the agent's logs below (stderr shows sign-in, quota and spending limit errors). Check that "
+        "'copilot' or 'claude' (the one in Settings) works in a terminal and that you are signed in with /login, then discard the workspace and "
         "start again.",
     ),
     "CODING_AGENT_TIMEOUT": ErrorInfo(

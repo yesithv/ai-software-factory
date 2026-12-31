@@ -27,7 +27,7 @@
   Evidence Checks keep the raw model output they were built from (up to 20,000 characters), so results stay auditable.
 - Numbers written as words ("ten obstacles") are not detected by the number check.
 - The analysis queue is in memory. Runs queued at shutdown become *Interrupted* (never silently lost). A development
-  run interrupted by a restart keeps its worktree; a Copilot CLI process that is still alive is reported on the run,
+  run interrupted by a restart keeps its worktree; a coding agent process that is still alive is reported on the run,
   never killed.
 - One Factory process per database. Projects can be added and edited, but not deleted, from the UI.
 - Approved development supports Flutter projects only, one run at a time.
@@ -51,6 +51,8 @@ Delivered:
 | v0.2 | Evidence Check and GitHub Project status (Slice 6), read-only Approval Gate (Slice 7) |
 | v0.3 | Approved development with Copilot CLI (Slice 8), pull request to `dev` with a GitHub App bot (Slice 9) |
 | v0.4 | Promotion pull request from `dev` to `main` (Slice 10) |
+
+In development: Claude Code as a second coding agent, chosen in `.env`.
 
 Next ideas (not committed): a persistent queue, better duplicate retrieval, prompt versions measured with the
 regression harness, signed commits, webhooks for pull request status and additional LLM providers.

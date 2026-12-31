@@ -122,13 +122,13 @@
   <section class="card" aria-labelledby="agent-heading">
     <div class="card-header"><h2 id="agent-heading">Agent and cost</h2></div>
     <dl class="meta-list">
-      <div><dt>Coding agent</dt><dd>GitHub Copilot CLI{% if record.cli_version %} <code>{{ record.cli_version }}</code>{% endif %}</dd></div>
+      <div><dt>Coding agent</dt><dd>{{ agent.label }}{% if record.cli_version %} <code>{{ record.cli_version }}</code>{% endif %}</dd></div>
       <div><dt>Model</dt><dd>{{ record.model_text }}</dd></div>
       <div><dt>Attempts</dt><dd>{{ record.attempts|length }}{% if run.is_active %} so far{% endif %}</dd></div>
       <div><dt>Agent time</dt><dd>{{ record.total_agent_ms|duration if record.attempts else "—" }}</dd></div>
       <div><dt>Total duration</dt><dd>{{ run.duration_ms|duration }}</dd></div>
-      <div><dt>AI credits</dt><dd>{% if record.ai_credits is not none %}<strong>{{ record.ai_credits|round(2) }}</strong>{% else %}<span class="muted">Not reported yet</span>{% endif %} <span class="muted small">limit {{ max_ai_credits }} per attempt</span></dd></div>
-      {% if history %}<div><dt>AI credits for Issue #{{ run.issue_number }}</dt><dd><strong>{{ history.issue_ai_credits|round(2) }}</strong> <span class="muted small">total of {{ history.issue_runs }} development run{{ "" if history.issue_runs == 1 else "s" }}</span></dd></div>{% endif %}
+      <div><dt>Cost</dt><dd>{% if record.cost_text %}<strong>{{ record.cost_text }}</strong>{% else %}<span class="muted">Not reported yet</span>{% endif %}{% if agent == next_agent %} <span class="muted small">limit {{ limit_text }} per attempt</span>{% endif %}</dd></div>
+      {% if history %}<div><dt>Cost of Issue #{{ run.issue_number }}</dt><dd><strong>{{ history.issue_cost_text }}</strong> <span class="muted small">total of {{ history.issue_runs }} development run{{ "" if history.issue_runs == 1 else "s" }}</span></dd></div>{% endif %}
       <div><dt>Started</dt><dd>{{ run.started_at|utc if run.started_at else "Not started" }}</dd></div>
       <div><dt>Finished</dt><dd>{{ run.finished_at|utc if run.finished_at else "Not finished" }}</dd></div>
     </dl>
@@ -201,7 +201,7 @@
     <li>
       <div class="attempt-main">
         <strong>Attempt {{ attempt.number }}</strong> {{ ui.badge(attempt.label[0], attempt.label[1]) }}
-        <span class="muted small">{% if attempt.exit_code is not none %}exit code {{ attempt.exit_code }} · {% endif %}{{ attempt.duration_ms|duration }}{% if attempt.ai_credits is not none %} · {{ attempt.ai_credits|round(2) }} AI credits{% endif %}</span>
+        <span class="muted small">{% if attempt.exit_code is not none %}exit code {{ attempt.exit_code }} · {% endif %}{{ attempt.duration_ms|duration }}{% if attempt.cost_text %} · {{ attempt.cost_text }}{% endif %}</span>
       </div>
       {% if attempt.retry_context %}<p class="small muted">New session with the original task plus the last lines of the failed checks.</p>{% endif %}
       {% if attempt.checks %}<p class="small">Checks: {% for check in attempt.checks %}<code>{{ check.name }}</code> {{ ui.badge(check.label[0], check.label[1]) }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
@@ -209,7 +209,7 @@
         {{ artifact_link(attempt.folder ~ "/prompt.md", "Prompt") }} ·
         {{ artifact_link(attempt.folder ~ "/stdout.log", "Agent output") }} ·
         {{ artifact_link(attempt.folder ~ "/stderr.log", "Errors (stderr)") }} ·
-        {{ artifact_link(attempt.folder ~ "/session.md", "Transcript") }} ·
+        {{ artifact_link(attempt.folder ~ ("/session.jsonl" if agent.key == "claude" else "/session.md"), "Transcript") }} ·
         {{ artifact_link(attempt.folder ~ "/usage.json", "Usage") }}
       </p>
     </li>
@@ -266,7 +266,7 @@
       <div class="attempt-main">
         {% if viewing %}<strong>Execution #{{ item.run.id }}</strong>{% else %}<a href="{{ url_for('runs.detail', run_id=item.run.id) }}">Execution #{{ item.run.id }}</a>{% endif %}
         {{ ui.run_state_badge(item.run) }}
-        <span class="muted small">{% if item.record and item.record.feedback_round %}Feedback round {{ item.record.feedback_round }}{% else %}First implementation{% endif %}{% if item.record and item.record.ai_credits is not none %} · {{ item.record.ai_credits|round(2) }} AI credits{% endif %}{% if item.record and item.record.diff_sha256 %} · diff <code>{{ item.record.diff_sha256[:12] }}</code>{% endif %}</span>
+        <span class="muted small">{% if item.record and item.record.feedback_round %}Feedback round {{ item.record.feedback_round }}{% else %}First implementation{% endif %}{% if item.record and item.record.cost_text %} · {{ item.record.cost_text }}{% endif %}{% if item.record and item.record.diff_sha256 %} · diff <code>{{ item.record.diff_sha256[:12] }}</code>{% endif %}</span>
       </div>
       {% if item.record and item.record.feedback %}
       <p class="small feedback-label">Owner feedback:</p>
@@ -281,8 +281,8 @@
 {% if can_feedback %}
 <section class="card" id="feedback" aria-labelledby="feedback-heading">
   <h2 id="feedback-heading">Try again with feedback</h2>
-  <p class="small">Tell the agent what to change. The Factory first checks the approval on GitHub again (read-only). Then a <strong>new</strong> Copilot CLI session works in the same worktree and branch, with the original task, the current diff (its first 300 lines) and your feedback. It then runs the same checks and safety rules and stores a new diff. Nothing is committed or pushed.</p>
-  <p class="muted small">Costs AI credits: at most {{ max_ai_credits }} per agent attempt, up to {{ max_attempts }} attempt{{ "" if max_attempts == 1 else "s" }} in this feedback round.</p>
+  <p class="small">Tell the agent what to change. The Factory first checks the approval on GitHub again (read-only). Then a <strong>new</strong> {{ next_agent.label }} session works in the same worktree and branch, with the original task, the current diff (its first 300 lines) and your feedback. It then runs the same checks and safety rules and stores a new diff. Nothing is committed or pushed.</p>
+  <p class="muted small">{{ next_agent.cost_note }}. Limit: {{ limit_text }} per agent attempt, up to {{ max_attempts }} attempt{{ "" if max_attempts == 1 else "s" }} in this feedback round.</p>
   {% if feedback_blocker %}
   <div class="banner banner-warning" role="status" id="feedback-blocked">
     {{ ui.icon("alert") }}

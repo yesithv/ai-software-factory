@@ -10,7 +10,7 @@
 .\.venv\Scripts\python.exe -m pytest -m live -q
 ```
 
-The offline suite never runs the Copilot CLI or Flutter: they are scripted fakes. A test may start a real local
+The offline suite never runs a coding agent or Flutter: they are scripted fakes. A test may start a real local
 program only when it is marked, for example `local_processes("git")`; those tests use your real `git` on local
 repositories in the test's temporary folder (they are skipped when Git is missing).
 
@@ -18,7 +18,7 @@ repositories in the test's temporary folder (they are skipped when Git is missin
 
 `.github/workflows/tests.yml` runs the offline suite on Windows, with Python 3.11 (the oldest supported version) and
 3.13, for every pull request and every push to `main`. It uses no secrets and has read-only access, so it never calls
-Ollama, the Copilot CLI or the GitHub App: the live tests below still run only on your PC.
+Ollama, a coding agent or the GitHub App: the live tests below still run only on your PC.
 
 ## Opt-in live tests
 
@@ -36,6 +36,15 @@ Remove-Item Env:FACTORY_LIVE_COPILOT
 It also chooses how the prompt reaches the CLI: stdin first, then `-p @<run dir>\prompt.md` with `--add-dir` if
 stdin does not work. With Copilot CLI 1.0.129 the **stdin** method and `--disallow-temp-dir` passed in a
 never-trusted folder, so both are the defaults.
+
+**Claude Code smoke test** (counts against your Claude plan; capped at an estimated $1): the same task, with the same
+flags and environment as a development run. It also asks for `git status` and checks that it was denied.
+
+```powershell
+$env:FACTORY_LIVE_CLAUDE = "1"
+.\.venv\Scripts\python.exe -m pytest -m live tests\test_live_claude.py -rA -s
+Remove-Item Env:FACTORY_LIVE_CLAUDE
+```
 
 **GitHub App readiness test** (readiness discovery plus minting one installation token; it never pushes, creates a
 branch or opens a pull request). It reads the two App variables from `.env`:
@@ -58,7 +67,7 @@ There is deliberately no live test that pushes or opens a pull request.
 - persistence, restarts, the database migrations (against a v0.1 database fixture) and immutable Evidence Check
   records;
 - the background worker (duplicate prevention, batches, queue limits, interruptions, Re-run evidence check);
-- approved development: Copilot CLI flags (required and forbidden), the allowlisted environment, workspace paths,
+- approved development: Copilot CLI and Claude Code flags (required and forbidden), the allowlisted environment, workspace paths,
   the git command guard, approval re-verification, retries with check output, timeouts that kill the process tree,
   the scope guard and secret scan, Issue image downloads, an end-to-end run against a local git origin and feedback
   rounds (new session in the same worktree, diff truncation, per-round attempts, refusals);

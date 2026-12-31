@@ -24,12 +24,14 @@ from .db.proposals import SqlProposalStore
 from .db.pull_requests import SqlPullRequestStore
 from .db.runs import RunRepository
 from .logging_setup import get_logger
+from .ports.coding_agent import CodingAgentRunner
 from .ports.github import GitHubReader, GitHubWriter
 from .ports.llm import LLMProvider
 from .services.analysis_service import AnalysisService
 from .services.approval_service import ApprovalService
 from .services.development.agent import CopilotCliRunner
 from .services.development.checks import CheckRunner
+from .services.development.claude_agent import ClaudeCodeRunner
 from .services.development.git import GitClient
 from .services.development.images import ImageDownloader
 from .services.development.process import ProcessRunner, SubprocessRunner, pid_alive
@@ -208,6 +210,15 @@ def build_services(
     )
 
 
+def build_coding_agent(settings: Settings, runner: ProcessRunner) -> CodingAgentRunner:
+    """The coding agent chosen with FACTORY_CODING_AGENT."""
+    if settings.coding_agent == "claude":
+        return ClaudeCodeRunner(runner, executable=settings.coding_agent_executable,
+                                max_budget_usd=settings.coding_max_budget_usd, model=settings.coding_model_name)
+    return CopilotCliRunner(runner, executable=settings.coding_agent_executable,
+                            max_ai_credits=settings.coding_max_ai_credits, model=settings.coding_model_name)
+
+
 def _build_development(settings: Settings, db: Database, runs: RunRepository, proposals: SqlProposalStore,
                        approvals: ApprovalService, github: GitHubReader, *, process_runner: ProcessRunner,
                        image_transport: httpx.BaseTransport | None, clone_url: Callable[[str], str],
@@ -215,8 +226,7 @@ def _build_development(settings: Settings, db: Database, runs: RunRepository, pr
                                                                         ImageDownloader]:
     git = GitClient(process_runner)
     workspace = WorkspaceManager(settings.workspaces_dir, git, clone_url=clone_url)
-    agent = CopilotCliRunner(process_runner, executable=settings.coding_agent_cmd,
-                             max_ai_credits=settings.coding_max_ai_credits, model=settings.coding_model)
+    agent = build_coding_agent(settings, process_runner)
     images = ImageDownloader(verify=build_ssl_context(settings.ca_bundle), transport=image_transport)
     store = SqlDevelopmentStore(db)
     development = DevelopmentService(

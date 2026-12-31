@@ -15,7 +15,8 @@ from app.db.approvals import SqlApprovalStore
 from app.db.database import SCHEMA_VERSION, Database
 from app.db.evidence import SqlEvidenceStore
 from app.db.migrations import (migrate_1_to_2, migrate_2_to_3, migrate_3_to_4, migrate_4_to_5, migrate_5_to_6,
-                               migrate_6_to_7)
+                               migrate_6_to_7, migrate_7_to_8)
+from app.db.development import SqlDevelopmentStore
 from app.db.projects import SqlProjectRepository
 from app.db.promotions import SqlPromotionStore
 from app.db.proposals import SqlProposalStore
@@ -75,7 +76,7 @@ def test_fixture_is_a_v01_database():
 def test_migration_preserves_every_v01_row_and_backs_up_first(migrated):
     path, db, before, backup = migrated
     after = snapshot(path)
-    assert before["version"] == 1 and after["version"] == SCHEMA_VERSION == 7
+    assert before["version"] == 1 and after["version"] == SCHEMA_VERSION == 8
     assert after["counts"] == before["counts"] == {"projects": 2, "issue_snapshots": 3, "proposals": 3, "runs": 5}
     assert after["proposals"] == before["proposals"]  # payloads byte-for-byte identical
     assert after["runs"] == before["runs"] and after["snapshots"] == before["snapshots"]
@@ -345,9 +346,11 @@ def test_migration_4_to_5_adds_the_feedback_columns_and_keeps_development_runs(t
 
 
 def _development_rows(path: Path) -> list:
+    """Development runs without the column that version 8 adds, so rows before and after a migration compare equal."""
+    names = ", ".join(name for name in _development_columns(path) if name != "estimated_cost_usd")
     connection = sqlite3.connect(path)
     try:
-        return connection.execute("SELECT * FROM development_runs ORDER BY run_id").fetchall()
+        return connection.execute(f"SELECT {names} FROM development_runs ORDER BY run_id").fetchall()
     finally:
         connection.close()
 
@@ -444,7 +447,7 @@ def test_migration_6_to_7_adds_promotions_and_the_production_site_url(tmp_path):
     db = Database(f"sqlite:///{path.as_posix()}")
     backup = db.init_schema()
     after = snapshot(path)
-    assert (after["version"], SCHEMA_VERSION) == (7, 7)
+    assert after["version"] == SCHEMA_VERSION
     for key in ("counts", "proposals", "runs", "snapshots"):
         assert after[key] == before[key], key
     assert _pull_request_rows(path) == pull_requests_before and _development_rows(path)
@@ -482,4 +485,28 @@ def test_migration_6_to_7_adds_promotions_and_the_production_site_url(tmp_path):
     assert recorded.issue_state_label(94) == ("Still open", "warning")
     assert store.open_for("run-for-win").number == 96 and store.recorded_by_number("run-for-win", 96) is not None
     assert store.open_for("synthetic") is None
+    db.dispose()
+
+
+# ---------------------------------------------------------------- v7 -> v8 (Claude Code's cost estimate)
+
+
+def test_migration_7_to_8_adds_the_estimated_cost_and_keeps_development_runs(tmp_path):
+    path = v06_database(tmp_path)
+    db = Database(f"sqlite:///{path.as_posix()}")
+    with db.engine.begin() as connection:
+        migrate_6_to_7(connection)
+        connection.exec_driver_sql("PRAGMA user_version = 7")
+    before = _rows(path, "runs"), _development_rows(path)
+    assert "estimated_cost_usd" not in _development_columns(path)
+    backup = db.init_schema()
+    assert backup is not None and backup.name.startswith("factory.v7.") and snapshot(backup)["version"] == 7
+    assert snapshot(path)["version"] == SCHEMA_VERSION
+    assert (_rows(path, "runs"), _development_rows(path)) == before
+    assert SqlDevelopmentStore(db).get(1).estimated_cost_usd is None
+
+    assert db.init_schema() is None  # idempotent
+    with db.engine.begin() as connection:
+        migrate_7_to_8(connection)
+    assert _development_columns(path).count("estimated_cost_usd") == 1
     db.dispose()

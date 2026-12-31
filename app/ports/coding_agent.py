@@ -1,4 +1,5 @@
-"""Coding-agent port (Slice 8). `app.services.development.agent.CopilotCliRunner` implements it.
+"""Coding-agent port (Slice 8). Implemented by `CopilotCliRunner` (agent.py) and `ClaudeCodeRunner`
+(claude_agent.py) in `app/services/development/`; `FACTORY_CODING_AGENT` chooses one.
 
 A runner receives the task prompt of an approved, immutable proposal and works in an isolated git worktree outside
 the Factory repository. It never commits, pushes or merges; the Factory runs the project checks itself afterwards.
@@ -9,12 +10,19 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
+from ..domain.coding_agents import CodingAgentInfo
+
 
 class CodingAgentRunner(Protocol):
+    info: CodingAgentInfo
     name: str
     executable: str
 
     def version(self, cwd: Path) -> str | None: ...
+
+    def problem(self, cwd: Path, version: str) -> str | None:
+        """Why the installed CLI cannot be used (too old, not signed in), or None. Never calls a model."""
+        ...
 
     def run(self, prompt: str, *, worktree: Path, attempt_dir: Path, run_dir: Path, shell_tools: tuple[str, ...],
             timeout_s: float, attachments: list[Path] | None = None,

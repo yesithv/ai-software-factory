@@ -206,6 +206,7 @@ class DevelopmentRunRow(Base):
     requested_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     models_used: Mapped[list] = mapped_column(JSON, default=list)
     ai_credits: Mapped[float | None] = mapped_column(Float, nullable=True)
+    estimated_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)  # schema v8 (Claude Code)
     attempts: Mapped[list] = mapped_column(JSON, default=list)
     checks: Mapped[list] = mapped_column(JSON, default=list)
     warnings: Mapped[list] = mapped_column(JSON, default=list)

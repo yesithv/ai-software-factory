@@ -54,7 +54,7 @@ def check_pull_requests():
 
 @bp.post("/test-development")
 def test_development():
-    """Probe the Copilot CLI, git and the project toolchain again (local processes only; nothing costs credits)."""
+    """Probe the coding agent, git and the project toolchain again (local processes only; no model is called)."""
     project = active_project()
     if project is None:
         flash("Add a project before checking development readiness.", "error")

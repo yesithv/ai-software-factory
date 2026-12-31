@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from ...domain.coding_agents import COPILOT
 from ...domain.errors import PolicyViolation
 from .env import scrubbed_environment
 from .process import ProcessResult, ProcessRunner
@@ -54,6 +55,11 @@ class AttemptFiles:
         return self.folder / "session.md"
 
     @property
+    def events(self) -> Path:
+        """Claude Code's transcript (one JSON event per line)."""
+        return self.folder / "session.jsonl"
+
+    @property
     def usage(self) -> Path:
         return self.folder / "usage.json"
 
@@ -61,6 +67,7 @@ class AttemptFiles:
 @dataclass(frozen=True)
 class Usage:
     ai_credits: float | None = None
+    estimated_cost_usd: float | None = None
     models: list[str] = field(default_factory=list)
 
 
@@ -68,6 +75,7 @@ class Usage:
 class AgentRunResult:
     process: ProcessResult
     usage: Usage
+    agent_error: str | None = None  # the CLI ended, but reported that the session did not finish well
 
     @property
     def status(self) -> str:
@@ -75,7 +83,7 @@ class AgentRunResult:
             return "error"
         if self.process.timed_out:
             return "timeout"
-        return "completed" if self.process.exit_code == 0 else "failed"
+        return "completed" if self.process.exit_code == 0 and not self.agent_error else "failed"
 
 
 def build_agent_args(executable: str, *, shell_tools: tuple[str, ...], files: AttemptFiles, max_ai_credits: int,
@@ -132,7 +140,8 @@ def read_usage(path: Path) -> Usage:
 
 
 class CopilotCliRunner:
-    name = "copilot-cli"
+    info = COPILOT
+    name = COPILOT.provider
 
     def __init__(self, runner: ProcessRunner, *, executable: str = "copilot", max_ai_credits: int = 60,
                  model: str | None = None, prompt_method: str = DEFAULT_PROMPT_METHOD) -> None:
@@ -151,6 +160,10 @@ class CopilotCliRunner:
             return None
         match = VERSION_RE.search(result.stdout or result.stderr)
         return match.group(1) if match else (result.stdout.strip().splitlines() or [None])[0]
+
+    def problem(self, cwd: Path, version: str) -> str | None:
+        """The Copilot CLI has no command that reports its sign-in, so a signed-out CLI fails when a run starts."""
+        return None
 
     def run(self, prompt: str, *, worktree: Path, attempt_dir: Path, run_dir: Path, shell_tools: tuple[str, ...],
             timeout_s: float, attachments: list[Path] | None = None,
