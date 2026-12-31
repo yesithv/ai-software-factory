@@ -14,6 +14,12 @@ The offline suite never runs the Copilot CLI or Flutter: they are scripted fakes
 program only when it is marked, for example `local_processes("git")`; those tests use your real `git` on local
 repositories in the test's temporary folder (they are skipped when Git is missing).
 
+## On GitHub
+
+`.github/workflows/tests.yml` runs the offline suite on Windows, with Python 3.11 (the oldest supported version) and
+3.13, for every pull request and every push to `main`. It uses no secrets and has read-only access, so it never calls
+Ollama, the Copilot CLI or the GitHub App: the live tests below still run only on your PC.
+
 ## Opt-in live tests
 
 **Copilot CLI smoke test** (costs a few AI credits; capped at 30, the lowest `--max-ai-credits` the CLI accepts): in
