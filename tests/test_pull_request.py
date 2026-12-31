@@ -33,6 +33,7 @@ from app.domain.states import KIND_PULL_REQUEST, RunState
 from app.logging_setup import redact
 from app.schemas.analysis import AnalysisProposal
 from app.schemas.development import ChangedFile, CheckResult, DevelopmentRecord
+from app.schemas.promotion import CompareResult
 from app.schemas.pull_request import AppInstallation, CheckRun, PullRequestInfo
 from app.services.development.git import GitClient, ensure_allowed_git
 from app.services.development.images import ImageDownloader
@@ -973,3 +974,137 @@ def test_discard_is_idempotent_when_the_folder_is_already_gone(pr_app, fake_gith
     again = client.post(f"/executions/{run.id}/discard", data={"csrf_token": set_csrf(client)},
                         follow_redirects=True).get_data(as_text=True)
     assert f"The workspace of execution #{run.id} was already discarded." in again
+
+
+# ---------------------------------------------------------------- roadmap phase 1: interruptions and failures
+# A strict xfail documents a gap listed in docs/ACCEPTANCE_V1_PHASE_1.md: it fails the suite as soon as the gap is
+# fixed, so the marker and the document must be updated together.
+
+
+class FactoryKilled(BaseException):
+    """Stops the operation like a closed process: no `except Exception` handler records a result."""
+
+
+@pytest.fixture
+def reopen(settings, fake_github, fake_llm, origin, key_file, github_api):
+    """Start the Factory again on the same database and workspaces folder."""
+    opened = []
+
+    def start_again():
+        configured = settings.with_overrides(github_app_client_id=CLIENT_ID, github_app_private_key_path=key_file)
+        runner = RecordingRunner()
+        application = create_app(configured, github_reader=fake_github, llm_provider=fake_llm, process_runner=runner,
+                                 clone_url=lambda repository: str(origin),
+                                 github_writer=make_writer(key_file, github_api))
+        application.config["runner"] = runner
+        opened.append(application)
+        return application
+
+    yield start_again
+    for application in opened:
+        application.extensions["factory"].close()
+
+
+def kill_during(monkeypatch, app, client, run, record, method: str) -> None:
+    """Open the pull request and stop the Factory when it calls `method` of the GitHub App writer."""
+    def killed(*args, **kwargs):
+        raise FactoryKilled
+
+    with monkeypatch.context() as patch:
+        patch.setattr(GitHubAppWriter, method, killed)
+        with pytest.raises(FactoryKilled):
+            open_pr(client, run.id, record.diff_sha256)
+    assert svc(app).runs.list(kind=KIND_PULL_REQUEST)[0].is_active  # nothing was recorded, as after a crash
+    svc(app).close()
+
+
+def publish_branch(fake_github, origin, branch: str) -> None:
+    """Let the fake reader see the branch that the interrupted operation left on (local) GitHub."""
+    fake_github.remote_branches.add(branch)
+    fake_github.branch_shas[branch] = bare_git(origin, "rev-parse", f"refs/heads/{branch}")
+
+
+@pytest.mark.local_processes("git")
+def test_a_restart_before_the_push_can_be_retried_safely(pr_app, fake_github, github_api, origin, monkeypatch,
+                                                         reopen):
+    client = pr_app.test_client()
+    _, run, record = succeeded_run(client, pr_app, fake_github)
+    before = refs(origin)
+    kill_during(monkeypatch, pr_app, client, run, record, "mint_token")
+    assert refs(origin) == before
+
+    second = reopen()
+    interrupted = svc(second).runs.list(kind=KIND_PULL_REQUEST)[0]
+    assert (interrupted.state, interrupted.error_code) == (RunState.INTERRUPTED, "INTERRUPTED_BY_RESTART")
+    assert "Pull request #101 opened" in open_pr(second.test_client(), run.id, record.diff_sha256)
+    assert refs(origin) - before == {f"refs/heads/{record.branch}"}
+    assert github_api.calls("POST").count(("POST", "/repos/octo/demo/pulls")) == 1
+
+
+@pytest.mark.local_processes("git")
+def test_a_restart_after_the_push_never_pushes_or_opens_twice(pr_app, fake_github, github_api, origin, monkeypatch,
+                                                              reopen):
+    client = pr_app.test_client()
+    _, run, record = succeeded_run(client, pr_app, fake_github)
+    kill_during(monkeypatch, pr_app, client, run, record, "create_pull_request")
+    publish_branch(fake_github, origin, record.branch)
+    after_push = refs(origin)
+
+    second = reopen()
+    open_pr(second.test_client(), run.id, record.diff_sha256)
+    assert pushes(second) == [] and refs(origin) == after_push
+    assert github_api.calls("POST").count(("POST", "/repos/octo/demo/pulls")) <= 1
+
+
+@pytest.mark.xfail(strict=True, reason="Phase 1 gap G1 (TD-51, TD-53, TD-55): the retry is refused until the owner "
+                                       "deletes the branch on GitHub")
+@pytest.mark.local_processes("git")
+def test_a_restart_after_the_push_resumes_the_pull_request(pr_app, fake_github, github_api, origin, monkeypatch,
+                                                           reopen):
+    client = pr_app.test_client()
+    _, run, record = succeeded_run(client, pr_app, fake_github)
+    kill_during(monkeypatch, pr_app, client, run, record, "create_pull_request")
+    publish_branch(fake_github, origin, record.branch)
+
+    second = reopen()
+    assert "Pull request #101 opened" in open_pr(second.test_client(), run.id, record.diff_sha256)
+    assert pushes(second) == []
+
+
+@pytest.mark.local_processes("git")
+def test_a_rate_limit_before_the_pull_request_writes_nothing_and_can_be_retried(pr_app, fake_github, github_api,
+                                                                                origin):
+    client = pr_app.test_client()
+    _, run, record = succeeded_run(client, pr_app, fake_github)
+    before = refs(origin)
+    fake_github.comments_error = GitHubError("GitHub rate limit exceeded.", code="GITHUB_RATE_LIMITED")
+    assert "GitHub rate limit exceeded." in preview(client, run.id)
+    assert "GitHub rate limit exceeded." in open_pr(client, run.id, record.diff_sha256)
+    assert github_api.calls("POST") == [] and pushes(pr_app) == [] and refs(origin) == before
+    assert svc(pr_app).development.record(run.id).workspace_state == "present"
+
+    fake_github.comments_error = None
+    assert "Pull request #101 opened" in open_pr(client, run.id, record.diff_sha256)
+
+
+@pytest.mark.xfail(strict=True, reason="Phase 1 gap G2 (TD-47): the preview does not compare the base commit with "
+                                       "the development branch")
+@pytest.mark.local_processes("git")
+def test_the_preview_warns_when_the_development_branch_moved(pr_app, fake_github):
+    client = pr_app.test_client()
+    _, run, record = succeeded_run(client, pr_app, fake_github)
+    fake_github.compares[f"{record.base_sha}...dev"] = CompareResult(
+        base="dev", head="dev", status="ahead", ahead_by=3, behind_by=0, total_commits=3)
+    assert "3 commits" in visible_text(preview(client, run.id))
+
+
+@pytest.mark.xfail(strict=True, reason="Phase 1 gap G3: the refusal says that nothing was pushed although an earlier "
+                                       "attempt pushed the branch")
+@pytest.mark.local_processes("git")
+def test_a_refusal_never_denies_an_earlier_push(pr_app, fake_github):
+    client = pr_app.test_client()
+    _, run, record = succeeded_run(client, pr_app, fake_github)
+    fake_github.remote_branches.add(record.branch)
+    html = preview(client, run.id)
+    assert f"The branch {record.branch} already exists on GitHub" in html
+    assert "Nothing was pushed" not in html

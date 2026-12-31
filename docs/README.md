@@ -31,6 +31,7 @@ Start with the [project overview](../README.md). This folder has the detail.
 | [Testing](testing.md) | Offline suite, live tests, prompt regression |
 | [Known limitations and roadmap](limitations.md) | What to expect today |
 | [Technical debt](TECH_DEBT.md) | Every accepted shortcut, with its status |
+| [Roadmap phase 1 acceptance](ACCEPTANCE_V1_PHASE_1.md) | What the MVP audit verified, with its evidence and open gaps |
 | [Coding agent rules](../AGENTS.md) | Rules for AI agents working on this repository |
 
 ## History

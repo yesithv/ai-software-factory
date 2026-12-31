@@ -946,3 +946,89 @@ def test_a_feedback_round_has_its_own_attempt_limit_and_retry(dev_app, fake_gith
     prompts = [call.stdin_text for call in feedback_calls(dev_app)[1:]]
     assert prompts[1].startswith(prompts[0]) and "## Owner feedback (round 1)" in prompts[0]
     assert "## Previous attempt" in prompts[1] and "Expected a semicolon." in prompts[1]
+
+
+# ---------------------------------------------------------------- roadmap phase 1: interruptions and failures
+# A strict xfail documents a gap listed in docs/ACCEPTANCE_V1_PHASE_1.md (see also tests/test_pull_request.py).
+
+
+@pytest.fixture
+def interrupted_with_live_agent(dev_app, settings, fake_github, fake_llm, origin):
+    """The Factory after a restart: the run of Issue #84 was interrupted, but its agent process is still running.
+    Yields the new app, the interrupted run's ID and the set of live PIDs."""
+    ref = approve(dev_app.test_client(), dev_app, fake_github)
+    services = svc(dev_app)
+    proposal = services.proposals.latest("demo", 84)
+    run = services.runs.create("demo", 84, provider="copilot-cli", model="CLI default",
+                               prompt_version="coding-task/v1", kind=KIND_DEVELOPMENT)
+    services.development_store.create(run.id, proposal_id=proposal.proposal_id, approval_hash=ref.approval_hash,
+                                      approval_comment_url=None, base_branch="dev",
+                                      run_dir=str(services.development.workspace.run_dir(run.id)),
+                                      requested_model=None)
+    services.runs.advance(run.id, RunState.PREPARING_WORKSPACE)
+    prepared = services.development.workspace.prepare("octo/demo", "dev", 84, run.id, ref.approval_hash)
+    services.runs.advance(run.id, RunState.AGENT_RUNNING, "Agent attempt 1 of 2")
+    services.development_store.update(run.id, agent_pid=4321, workspace_state="present", branch=prepared.branch,
+                                      base_sha=prepared.base_sha, worktree_path=str(prepared.worktree))
+    services.close()
+
+    alive = {4321}
+    second = create_app(settings, github_reader=fake_github, llm_provider=fake_llm, process_runner=HybridRunner(),
+                        clone_url=lambda repository: str(origin), is_alive=lambda pid: pid in alive)
+    yield second, run.id, alive
+    svc(second).close()
+
+
+def discard_workspace(client, run_id: int) -> str:
+    return client.post(f"/executions/{run_id}/discard", data={"csrf_token": set_csrf(client)},
+                       follow_redirects=True).get_data(as_text=True)
+
+
+@pytest.mark.local_processes("git")
+def test_an_interrupted_run_can_be_discarded_and_started_again(interrupted_with_live_agent, fake_github):
+    app, run_id, alive = interrupted_with_live_agent
+    alive.clear()  # the owner ended copilot.exe
+    client = app.test_client()
+    ref = current_ref(app)
+    assert svc(app).runs.get(run_id).state == RunState.INTERRUPTED
+    refused = start(client, approval_hash=ref.approval_hash).get_data(as_text=True)
+    assert f"The workspace of execution #{run_id} still exists. Discard it before starting" in refused
+    assert len(development_runs(app)) == 1  # the interrupted work is never replaced silently
+
+    assert "was discarded" in discard_workspace(client, run_id)
+    start(client, approval_hash=ref.approval_hash)
+    again = development_runs(app)[0]
+    assert again.id != run_id and again.state == RunState.QUEUED
+
+
+@pytest.mark.xfail(strict=True, reason="Phase 1 gap G4 (TD-34): a live agent of an interrupted run does not block "
+                                       "discarding its workspace")
+@pytest.mark.local_processes("git")
+def test_a_workspace_is_not_discarded_while_its_agent_is_alive(interrupted_with_live_agent):
+    app, run_id, _ = interrupted_with_live_agent
+    discard_workspace(app.test_client(), run_id)
+    assert svc(app).development.record(run_id).workspace_state == "present"
+
+
+@pytest.mark.xfail(strict=True, reason="Phase 1 gap G4 (TD-34): a live agent of an interrupted run does not block a "
+                                       "development run of another Issue")
+@pytest.mark.local_processes("git")
+def test_another_issue_does_not_start_while_an_interrupted_agent_is_alive(interrupted_with_live_agent, fake_github):
+    app, run_id, _ = interrupted_with_live_agent
+    fake_github.issues.append(make_issue(85, "Another issue", "Replace lateral obstacles with jump obstacles."))
+    client = app.test_client()
+    ref = approve(client, app, fake_github, 85)
+    start(client, 85, ref.approval_hash)
+    assert [run.id for run in development_runs(app)] == [run_id]
+
+
+@pytest.mark.local_processes("git")
+def test_an_agent_without_a_sign_in_fails_with_the_steps_to_fix_it(dev_app, fake_github):
+    client = dev_app.test_client()
+    _, run, record = run_development(client, dev_app, fake_github, agent=lambda call: ProcessResult(
+        exit_code=1, duration_ms=5, stderr="Error: No authentication information found.", pid=4242))
+    assert (run.state, run.error_code) == (RunState.FAILED, "CODING_AGENT_FAILED")
+    assert "No authentication information found." in run.error_detail
+    page = client.get(f"/executions/{run.id}").get_data(as_text=True)
+    assert "signed in with /login" in page
+    assert record.workspace_state == "present" and record.changed_files == []
