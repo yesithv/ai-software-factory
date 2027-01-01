@@ -64,11 +64,11 @@ class PullRequestReader(GitHubReader, Protocol):
 
     def check_runs(self, repository: str, sha: str) -> list[CheckRun]: ...
 
+    def compare(self, repository: str, base: str, head: str) -> CompareResult: ...
+
 
 class PromotionReader(PullRequestReader, Protocol):
     """Read-only views for a promotion from the development branch to the stable branch (Slice 10)."""
-
-    def compare(self, repository: str, base: str, head: str) -> CompareResult: ...
 
     def get_item(self, repository: str, number: int) -> GitHubItem: ...
 

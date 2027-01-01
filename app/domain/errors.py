@@ -106,6 +106,10 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
         "A development run is already in progress",
         "Only one development run can run at a time. Wait for it to finish (see Executions), then start again.",
     ),
+    "AGENT_STILL_RUNNING": ErrorInfo(
+        "The agent of an interrupted run is still running",
+        "The Factory never ends it for you, and nothing was changed. Try again when that process has ended.",
+    ),
     "WORKSPACE_EXISTS": ErrorInfo(
         "An earlier workspace still exists",
         "Open the earlier development run and click Discard workspace (its artifacts are kept), then start again.",
@@ -129,7 +133,7 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
     ),
     "PULL_REQUEST_REFUSED": ErrorInfo(
         "The pull request cannot be opened",
-        "Nothing was pushed. Fix the reason shown above (for example approve the current proposal again, or start a "
+        "This attempt pushed nothing. Fix the reason shown above (for example approve the current proposal again, or start a "
         "new development run), then open the pull request again.",
     ),
     "PULL_REQUEST_FAILED": ErrorInfo(

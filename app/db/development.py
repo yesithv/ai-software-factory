@@ -6,6 +6,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from ..domain.states import ACTIVE_STATES
 from ..schemas.development import DevelopmentRecord
 from .database import Database
 from .models import DevelopmentRunRow, ProjectRow, RunRow
@@ -73,6 +74,17 @@ class SqlDevelopmentStore:
             query = query.where(RunRow.issue_number == issue_number)
         with self._db.session() as session:
             return [_record(row) for row in session.scalars(query.order_by(DevelopmentRunRow.run_id.desc())).all()]
+
+    def with_agent_pid(self) -> list[tuple[int, str, DevelopmentRecord]]:
+        """(Issue number, provider, record) of runs that ended without recording that their agent ended, in any
+        project, newest first."""
+        query = (select(RunRow.issue_number, RunRow.provider, DevelopmentRunRow)
+                 .join(RunRow, RunRow.id == DevelopmentRunRow.run_id)
+                 .where(DevelopmentRunRow.agent_pid.is_not(None),
+                        RunRow.state.not_in([state.value for state in ACTIVE_STATES]))
+                 .order_by(DevelopmentRunRow.run_id.desc()))
+        with self._db.session() as session:
+            return [(issue, provider, _record(row)) for issue, provider, row in session.execute(query).all()]
 
     def for_runs(self, run_ids: list[int]) -> dict[int, DevelopmentRecord]:
         if not run_ids:

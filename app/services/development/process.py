@@ -83,6 +83,24 @@ def pid_alive(pid: int | None) -> bool:
     return True
 
 
+def process_name(pid: int) -> str | None:
+    """The executable name of a running process (for example `claude.exe`), or None when it cannot be read."""
+    if os.name != "nt":
+        return None
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    handle = kernel32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    try:
+        buffer = ctypes.create_unicode_buffer(32768)
+        size = ctypes.c_ulong(len(buffer))
+        if not kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+            return None
+        return buffer.value.replace("/", "\\").rsplit("\\", 1)[-1] or None
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def _decode(data: bytes | None) -> str:
     return (data or b"").decode("utf-8", errors="replace")
 

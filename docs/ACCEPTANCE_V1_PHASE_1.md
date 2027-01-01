@@ -6,18 +6,18 @@ Audited on 2026-12-31 against `main` at `f33b581` (v0.4.0). Phase goal: a reliab
 to a pull request that the owner merges into `dev`, with observable evidence.
 
 **Pass** means that the cited evidence covers the requirement. **Partial** means that some behaviour is verified, but
-a condition is untested or unmet. **Gap** means that the behaviour is missing. Gaps G2–G4 have a strict `xfail` test:
-it fails the suite as soon as the gap is fixed, so the test and this document must be updated together.
+a condition is untested or unmet. **Gap** means that the behaviour is missing. The gaps found in the audit are
+listed under [Corrections](#corrections).
 
 ## Result
 
-The phase is **not accepted yet**. The cycle works and was completed with a real Issue. Recovery from an interruption
-can still leave an agent running unnoticed by the next action (G4).
+The phase is **not accepted yet**. The cycle works and was completed with a real Issue. The gaps in the
+recovery from interruptions (G1–G4) are corrected; the cycle must still be repeated with a real Issue.
 
 | Specific acceptance criterion | Status | Evidence |
 |---|---|---|
 | A real, low-risk Issue traverses the cycle, with recorded decisions, passing checks and a pull request to `dev`; the Factory never merges it | Pass | [Real cycle](#real-cycle-issue-94). It will be repeated after the corrections |
-| Interrupted work resumes or safely restarts without duplicate destructive actions | Partial | Nothing is duplicated and a half-finished pull request resumes (G1, corrected); G4 is open |
+| Interrupted work resumes or safely restarts without duplicate destructive actions | Pass | A half-finished pull request resumes without another push (G1), and a live agent blocks new work in its place (G4) |
 | All claims have evidence | Pass | This document; [what was not verified](#not-verified) is listed |
 
 ## Real cycle: Issue 94
@@ -56,19 +56,19 @@ until the owner fixes the cause.
 |---|---|---|---|
 | Restart with queued analyses | Pass | Recoverable: *Interrupted*, analyze again | `test_runs_left_in_the_memory_queue_are_interrupted_by_a_restart` |
 | Restart during development, agent ended | Pass | Recoverable: discard the workspace, then start again | `test_an_interrupted_run_can_be_discarded_and_started_again` |
-| Restart during development, agent still alive | **Gap G4** | The run shows a warning, but discarding and starting another Issue are not blocked | `test_a_workspace_is_not_discarded_while_its_agent_is_alive`, `test_another_issue_does_not_start_while_an_interrupted_agent_is_alive` |
+| Restart during development, agent still alive | Pass | Blocked until that process ends; the message names it and the Factory never ends it | `test_a_workspace_is_not_discarded_while_its_agent_is_alive`, `test_another_issue_does_not_start_while_an_interrupted_agent_is_alive`, `test_only_a_process_that_can_be_the_agent_blocks` |
 | Restart while opening a pull request, before the push | Pass | Recoverable: open it again | `test_a_restart_before_the_push_can_be_retried_safely` |
 | Restart or GitHub error after the push | Pass | Recoverable: open it again and the Factory continues from its own commit without a push. Blocked when the branch holds any other commit | `test_a_restart_after_the_push_resumes_the_pull_request`, `test_a_restart_after_the_push_never_pushes_or_opens_twice`, `test_a_pushed_branch_is_resumed_only_for_the_same_commit_and_a_valid_approval` |
 | Pull request already open on GitHub | Pass | Recoverable: recorded, not duplicated | `test_an_existing_pull_request_is_recorded_and_shown_not_duplicated` |
 | Duplicate requests | Pass | One run and one pull request | `test_second_click_while_queued_does_not_create_another_run`, `test_only_one_development_run_at_a_time`, `test_a_double_submit_opens_one_pull_request` |
 | Stale or superseded approval | Pass | Blocked: approve the current proposal | `test_start_refuses_a_stale_approval`, `test_start_refuses_a_superseded_approval`, `test_an_issue_changed_after_approval_stops_before_the_workspace` |
-| `dev` moved after the run | **Gap G2** | Not detected; the preview only shows a fixed hint | `test_the_preview_warns_when_the_development_branch_moved` |
+| `dev` moved after the run | Pass | Not blocked: the preview shows how many commits `dev` moved | `test_the_preview_warns_when_the_development_branch_moved`, `test_a_failed_comparison_does_not_block_the_pull_request` |
 | Missing token or GitHub App configuration | Pass | Blocked, with the setting to fix | `test_without_a_token_or_scope_project_status_is_unavailable_and_github_is_not_asked`, `test_settings_readiness_without_configuration` |
 | Ollama not available | Pass | Recoverable: the error is recorded, analyze again | `test_llm_failure_is_recorded_with_code_and_no_proposal`, `test_complete_json_maps_failures_to_error_codes` |
 | Agent fails or times out | Pass | Recoverable: feedback round, or discard and start again | `test_an_agent_error_fails_the_run`, `test_an_agent_timeout_stops_the_run_without_checks` |
 | Agent not signed in | Pass (Claude Code), **Partial G5** (Copilot CLI) | Claude Code: blocked before the run starts. Copilot CLI: the run fails with the steps to fix it, because the CLI has no command that reports its sign-in | `test_a_signed_out_claude_never_starts_a_run`, `test_an_agent_without_a_sign_in_fails_with_the_steps_to_fix_it` |
 | GitHub rate limit | Pass | Recoverable: nothing is written, try again later | `test_rate_limit_that_persists_or_needs_a_long_wait_is_reported`, `test_a_rate_limit_before_the_pull_request_writes_nothing_and_can_be_retried` |
-| Refused pull request message | **Gap G3** | It always says "Nothing was pushed", even after an earlier push | `test_a_refusal_never_denies_an_earlier_push` |
+| Refused pull request message | Pass | It speaks only about the current attempt | `test_a_refusal_never_denies_an_earlier_push` |
 
 ## Data, secrets and boundaries
 
@@ -86,9 +86,9 @@ until the owner fixes the cause.
 | ID | Priority | Correction | Debt | Issue |
 |---|---|---|---|---|
 | G1 | High | Resume a pull request when the branch on GitHub is the commit recorded for the same run (done) | TD-51, TD-53, TD-55 | [#3](https://github.com/yesithv/ai-software-factory/issues/3) |
-| G4 | High | Refuse to discard or start while the agent of an interrupted run is alive | TD-34 | [#4](https://github.com/yesithv/ai-software-factory/issues/4) |
-| G2 | Medium | Show in the preview how many commits `dev` moved | TD-47 | [#5](https://github.com/yesithv/ai-software-factory/issues/5) |
-| G3 | Medium | Say exactly what was and was not pushed | TD-64 | [#6](https://github.com/yesithv/ai-software-factory/issues/6) |
+| G4 | High | Refuse to discard or start while the agent of an interrupted run is alive (done) | TD-34 | [#4](https://github.com/yesithv/ai-software-factory/issues/4) |
+| G2 | Medium | Show in the preview how many commits `dev` moved (done) | TD-47 | [#5](https://github.com/yesithv/ai-software-factory/issues/5) |
+| G3 | Medium | Say exactly what was and was not pushed (done) | TD-64 | [#6](https://github.com/yesithv/ai-software-factory/issues/6) |
 | G5 | Medium | Check the agent's sign-in in readiness (done for Claude Code) | TD-65 | [#7](https://github.com/yesithv/ai-software-factory/issues/7) |
 
 ## Not verified
@@ -104,4 +104,4 @@ until the owner fixes the cause.
 .\.venv\Scripts\python.exe -m pytest -q -rx
 ```
 
-Result on 2027-01-01 (Linux, Python 3.13): 1114 passed, 4 xfailed (the tests of G2–G4), 22 live tests deselected.
+Result on 2027-01-01 (Linux, Python 3.13): 1124 passed, 1 skipped (Windows only), 22 live tests deselected.

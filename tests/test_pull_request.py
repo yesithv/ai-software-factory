@@ -29,7 +29,7 @@ from app.adapters.github_app import GitHubAppWriter, app_jwt, ensure_allowed_req
 from app.adapters.github_rest import GitHubRestReader
 from app.config import PROJECT_ROOT
 from app.domain.errors import GitHubError, PolicyViolation, WriteNotAllowed
-from app.domain.states import KIND_PULL_REQUEST, RunState
+from app.domain.states import KIND_DEVELOPMENT, KIND_PULL_REQUEST, RunState
 from app.logging_setup import redact
 from app.schemas.analysis import AnalysisProposal
 from app.schemas.development import ChangedFile, CheckResult, DevelopmentRecord
@@ -979,8 +979,7 @@ def test_discard_is_idempotent_when_the_folder_is_already_gone(pr_app, fake_gith
 
 
 # ---------------------------------------------------------------- roadmap phase 1: interruptions and failures
-# A strict xfail documents a gap listed in docs/ACCEPTANCE_V1_PHASE_1.md: it fails the suite as soon as the gap is
-# fixed, so the marker and the document must be updated together.
+# The evidence for docs/ACCEPTANCE_V1_PHASE_1.md.
 
 
 class FactoryKilled(BaseException):
@@ -1151,8 +1150,6 @@ def test_a_rate_limit_before_the_pull_request_writes_nothing_and_can_be_retried(
     assert "Pull request #101 opened" in open_pr(client, run.id, record.diff_sha256)
 
 
-@pytest.mark.xfail(strict=True, reason="Phase 1 gap G2 (TD-47): the preview does not compare the base commit with "
-                                       "the development branch")
 @pytest.mark.local_processes("git")
 def test_the_preview_warns_when_the_development_branch_moved(pr_app, fake_github):
     client = pr_app.test_client()
@@ -1161,9 +1158,36 @@ def test_the_preview_warns_when_the_development_branch_moved(pr_app, fake_github
         base="dev", head="dev", status="ahead", ahead_by=3, behind_by=0, total_commits=3)
     assert "3 commits" in visible_text(preview(client, run.id))
 
+    fake_github.compares[f"{record.base_sha}...dev"] = CompareResult(base="dev", head="dev", status="identical")
+    html = preview(client, run.id)
+    assert "dev moved" not in visible_text(html) and "dev has not moved since" in html
 
-@pytest.mark.xfail(strict=True, reason="Phase 1 gap G3: the refusal says that nothing was pushed although an earlier "
-                                       "attempt pushed the branch")
+
+@pytest.mark.local_processes("git")
+def test_a_failed_comparison_does_not_block_the_pull_request(pr_app, fake_github):
+    client = pr_app.test_client()
+    _, run, record = succeeded_run(client, pr_app, fake_github)
+    assert "Could not check whether dev moved" in preview(client, run.id)  # the fake has no comparison
+    assert "Pull request #101 opened" in open_pr(client, run.id, record.diff_sha256)
+
+
+@pytest.mark.local_processes("git")
+def test_an_interrupted_feedback_round_with_a_live_agent_blocks_the_pull_request(pr_app, fake_github, github_api):
+    client = pr_app.test_client()
+    _, run, record = succeeded_run(client, pr_app, fake_github)
+    services = svc(pr_app)
+    services.development._is_alive = lambda pid: pid == 4321
+    services.development._process_name = lambda pid: "claude.exe"
+    round_2 = services.runs.create("demo", 84, provider="claude-code", model="opus",
+                                   prompt_version="coding-task/v1", kind=KIND_DEVELOPMENT)
+    services.development_store.create(round_2.id, proposal_id=record.proposal_id, approval_hash=record.approval_hash,
+                                      approval_comment_url=None, base_branch="dev", run_dir=record.run_dir,
+                                      requested_model=None, worktree_path=record.worktree_path, agent_pid=4321)
+    services.runs.interrupt_active()
+    assert "is still running: claude.exe, PID 4321" in open_pr(client, run.id, record.diff_sha256)
+    assert github_api.calls("POST") == [] and Path(record.worktree_path).is_dir()
+
+
 @pytest.mark.local_processes("git")
 def test_a_refusal_never_denies_an_earlier_push(pr_app, fake_github):
     client = pr_app.test_client()
@@ -1171,4 +1195,4 @@ def test_a_refusal_never_denies_an_earlier_push(pr_app, fake_github):
     fake_github.remote_branches.add(record.branch)
     html = preview(client, run.id)
     assert f"The branch {record.branch} already exists on GitHub" in html
-    assert "Nothing was pushed" not in html
+    assert "Nothing was pushed" not in html and "This attempt pushed nothing." in html

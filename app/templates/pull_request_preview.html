@@ -20,6 +20,12 @@
   </ol>
   {% if plan.resume_sha %}<p>The branch <code>{{ plan.branch }}</code> on GitHub is exactly the commit <code class="hash" title="{{ plan.resume_sha }}">{{ plan.resume_sha[:12] }}</code> that the Factory created for this execution. It is not pushed again.</p>{% endif %}
   <p class="muted small">Before it writes, the Factory mints a short-lived installation token for {{ project.repository }} only (Contents and Pull requests). It never merges, approves, reviews, comments, labels, closes the Issue or touches <code>{{ record.base_branch }}</code> or <code>{{ project.stable_branch }}</code> directly, and never pushes with --force.</p>
+  {% if plan.base_moved_by %}
+  <div class="banner banner-warning" role="status">
+    {{ ui.icon("alert") }}
+    <p><strong>{{ record.base_branch }} moved.</strong> It has {{ plan.base_moved_by }} commit{{ "" if plan.base_moved_by == 1 else "s" }} that the checks of this run did not include. You can still open the pull request; then use <strong>Update branch</strong> on GitHub so that its checks run on the current {{ record.base_branch }}.</p>
+  </div>
+  {% endif %}
   {% if plan.warnings %}
   <div class="banner banner-warning" role="status">
     {{ ui.icon("alert") }}
@@ -35,7 +41,7 @@
       <div><dt>Repository</dt><dd>{{ ui.external_link(project.repository_url, project.repository) }}</dd></div>
       <div><dt>Base branch</dt><dd><code>{{ record.base_branch }}</code></dd></div>
       <div><dt>Head branch</dt><dd><code>{{ plan.branch }}</code> <span class="muted small">{{ "already on GitHub" if plan.resume_sha else "new on GitHub" }}</span></dd></div>
-      <div><dt>Base commit</dt><dd><code class="hash" title="{{ record.base_sha }}">{{ (record.base_sha or "")[:12] }}</code> <span class="muted small">the run's base; if {{ record.base_branch }} moved, use Update branch on GitHub</span></dd></div>
+      <div><dt>Base commit</dt><dd><code class="hash" title="{{ record.base_sha }}">{{ (record.base_sha or "")[:12] }}</code> <span class="muted small">the run's base</span>{% if plan.base_moved_by == 0 %} <span class="muted small">{{ record.base_branch }} has not moved since</span>{% elif plan.base_moved_by is none %} <span class="muted small cell-sub">Could not check whether {{ record.base_branch }} moved since; GitHub shows it on the pull request</span>{% endif %}</dd></div>
       <div><dt>Bot identity</dt><dd><code>{{ installation.bot_login }}</code> <span class="muted small cell-sub"><code>{{ installation.bot_email }}</code></span></dd></div>
       <div><dt>Approval hash</dt><dd><code class="hash">{{ record.approval_hash }}</code> {{ ui.badge("Verified on GitHub just now", "success") }}</dd></div>
       <div><dt>Diff SHA-256</dt><dd><code class="hash" title="{{ record.diff_sha256 }}">{{ record.diff_sha256[:16] }}…</code> <span class="muted small">checked against diff.patch</span></dd></div>
