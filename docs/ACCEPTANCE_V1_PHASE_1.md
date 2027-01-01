@@ -6,18 +6,18 @@ Audited on 2026-12-31 against `main` at `f33b581` (v0.4.0). Phase goal: a reliab
 to a pull request that the owner merges into `dev`, with observable evidence.
 
 **Pass** means that the cited evidence covers the requirement. **Partial** means that some behaviour is verified, but
-a condition is untested or unmet. **Gap** means that the behaviour is missing. Gaps G1–G4 have a strict `xfail` test:
+a condition is untested or unmet. **Gap** means that the behaviour is missing. Gaps G2–G4 have a strict `xfail` test:
 it fails the suite as soon as the gap is fixed, so the test and this document must be updated together.
 
 ## Result
 
 The phase is **not accepted yet**. The cycle works and was completed with a real Issue. Recovery from an interruption
-still needs manual work on GitHub (G1) and can leave an agent running unnoticed by the next action (G4).
+can still leave an agent running unnoticed by the next action (G4).
 
 | Specific acceptance criterion | Status | Evidence |
 |---|---|---|
 | A real, low-risk Issue traverses the cycle, with recorded decisions, passing checks and a pull request to `dev`; the Factory never merges it | Pass | [Real cycle](#real-cycle-issue-94). It will be repeated after the corrections |
-| Interrupted work resumes or safely restarts without duplicate destructive actions | Partial | Nothing is duplicated, but G1 needs a manual branch deletion and G4 is open |
+| Interrupted work resumes or safely restarts without duplicate destructive actions | Partial | Nothing is duplicated and a half-finished pull request resumes (G1, corrected); G4 is open |
 | All claims have evidence | Pass | This document; [what was not verified](#not-verified) is listed |
 
 ## Real cycle: Issue 94
@@ -28,7 +28,7 @@ Read on 2026-12-31 from GitHub and from a temporary copy of the owner's database
 |---|---|
 | Approval | `/approve d30b734c1b26` by `yesithv` on [Issue 94](https://github.com/yesithv/lego-custom-character/issues/94), recorded as *accepted*. The earlier approval `49ccae955d20` was later recorded as *ignored (superseded)* |
 | Development | Execution 9 *succeeded* in about 4 minutes: Copilot CLI 1.0.129, `claude-sonnet-5.5`, 18.7 AI credits |
-| Pull request, first attempt | Execution 10 *failed* with `WriteNotAllowed` **after** the branch was pushed. This is G1 on real data |
+| Pull request, first attempt | Execution 10 *failed* with `WriteNotAllowed` **after** the branch was pushed. This was G1 on real data, now corrected |
 | Pull request, second attempt | Execution 11 opened [PR 95](https://github.com/yesithv/lego-custom-character/pull/95) as `yesithv-factory-github-bot[bot]` |
 | GitHub checks | `test` and `build` succeeded on PR 95 |
 | Human merge | `yesithv` approved and merged PR 95 into `dev` on 2026-12-28 |
@@ -58,7 +58,7 @@ until the owner fixes the cause.
 | Restart during development, agent ended | Pass | Recoverable: discard the workspace, then start again | `test_an_interrupted_run_can_be_discarded_and_started_again` |
 | Restart during development, agent still alive | **Gap G4** | The run shows a warning, but discarding and starting another Issue are not blocked | `test_a_workspace_is_not_discarded_while_its_agent_is_alive`, `test_another_issue_does_not_start_while_an_interrupted_agent_is_alive` |
 | Restart while opening a pull request, before the push | Pass | Recoverable: open it again | `test_a_restart_before_the_push_can_be_retried_safely` |
-| Restart or GitHub error after the push | **Gap G1** | Blocked until the owner deletes the branch on GitHub; nothing is pushed or opened twice | `test_a_restart_after_the_push_never_pushes_or_opens_twice` (pass), `test_a_restart_after_the_push_resumes_the_pull_request` (gap) |
+| Restart or GitHub error after the push | Pass | Recoverable: open it again and the Factory continues from its own commit without a push. Blocked when the branch holds any other commit | `test_a_restart_after_the_push_resumes_the_pull_request`, `test_a_restart_after_the_push_never_pushes_or_opens_twice`, `test_a_pushed_branch_is_resumed_only_for_the_same_commit_and_a_valid_approval` |
 | Pull request already open on GitHub | Pass | Recoverable: recorded, not duplicated | `test_an_existing_pull_request_is_recorded_and_shown_not_duplicated` |
 | Duplicate requests | Pass | One run and one pull request | `test_second_click_while_queued_does_not_create_another_run`, `test_only_one_development_run_at_a_time`, `test_a_double_submit_opens_one_pull_request` |
 | Stale or superseded approval | Pass | Blocked: approve the current proposal | `test_start_refuses_a_stale_approval`, `test_start_refuses_a_superseded_approval`, `test_an_issue_changed_after_approval_stops_before_the_workspace` |
@@ -85,7 +85,7 @@ until the owner fixes the cause.
 
 | ID | Priority | Correction | Debt | Issue |
 |---|---|---|---|---|
-| G1 | High | Resume a pull request when the branch on GitHub is the commit recorded for the same run | TD-51, TD-53, TD-55 | [#3](https://github.com/yesithv/ai-software-factory/issues/3) |
+| G1 | High | Resume a pull request when the branch on GitHub is the commit recorded for the same run (done) | TD-51, TD-53, TD-55 | [#3](https://github.com/yesithv/ai-software-factory/issues/3) |
 | G4 | High | Refuse to discard or start while the agent of an interrupted run is alive | TD-34 | [#4](https://github.com/yesithv/ai-software-factory/issues/4) |
 | G2 | Medium | Show in the preview how many commits `dev` moved | TD-47 | [#5](https://github.com/yesithv/ai-software-factory/issues/5) |
 | G3 | Medium | Say exactly what was and was not pushed | TD-64 | [#6](https://github.com/yesithv/ai-software-factory/issues/6) |
@@ -104,4 +104,4 @@ until the owner fixes the cause.
 .\.venv\Scripts\python.exe -m pytest -q -rx
 ```
 
-Result on 2026-12-31 (Linux, Python 3.13): 1048 passed, 5 xfailed (the tests of G1–G4), 21 live tests deselected.
+Result on 2027-01-01 (Linux, Python 3.13): 1114 passed, 4 xfailed (the tests of G2–G4), 22 live tests deselected.

@@ -179,9 +179,9 @@ def succeeded_run(client, app, fake_github):
     return ref, run, record
 
 
-def open_pr(client, run_id: int, diff_sha256: str) -> str:
+def open_pr(client, run_id: int, diff_sha256: str, **fields: str) -> str:
     return client.post(f"/executions/{run_id}/pull-request", data={"csrf_token": set_csrf(client),
-                                                                   "diff_sha256": diff_sha256},
+                                                                   "diff_sha256": diff_sha256, **fields},
                        follow_redirects=True).get_data(as_text=True)
 
 
@@ -882,7 +882,9 @@ def test_refusals_push_nothing(pr_app, fake_github, github_api, origin):
     branch = f"factory/issue-84-{ref.approval_hash[:8]}"
     fake_github.remote_branches.add(branch)
     html = preview(client, run.id)
-    assert f"The branch {branch} already exists on GitHub, without a pull request. Delete that branch on GitHub" in html
+    assert f"The branch {branch} already exists on GitHub, without a pull request, and its commit ffffffffffff is not one" in html
+    assert "delete that branch on GitHub" in html
+    assert "is not one that the Factory recorded" in open_pr(client, run.id, record.diff_sha256)
     fake_github.remote_branches.clear()
 
     original_issue = fake_github.issues[0]
@@ -1056,8 +1058,6 @@ def test_a_restart_after_the_push_never_pushes_or_opens_twice(pr_app, fake_githu
     assert github_api.calls("POST").count(("POST", "/repos/octo/demo/pulls")) <= 1
 
 
-@pytest.mark.xfail(strict=True, reason="Phase 1 gap G1 (TD-51, TD-53, TD-55): the retry is refused until the owner "
-                                       "deletes the branch on GitHub")
 @pytest.mark.local_processes("git")
 def test_a_restart_after_the_push_resumes_the_pull_request(pr_app, fake_github, github_api, origin, monkeypatch,
                                                            reopen):
@@ -1065,10 +1065,74 @@ def test_a_restart_after_the_push_resumes_the_pull_request(pr_app, fake_github, 
     _, run, record = succeeded_run(client, pr_app, fake_github)
     kill_during(monkeypatch, pr_app, client, run, record, "create_pull_request")
     publish_branch(fake_github, origin, record.branch)
+    after_push = refs(origin)
 
     second = reopen()
-    assert "Pull request #101 opened" in open_pr(second.test_client(), run.id, record.diff_sha256)
-    assert pushes(second) == []
+    client = second.test_client()
+    sha = fake_github.branch_shas[record.branch]
+    html = preview(client, run.id)
+    assert "Exactly 1 write" in html and f'name="resume_sha" value="{sha}"' in html
+    assert "Push branch" not in html and "already on GitHub" in html
+    assert_english(client, f"/executions/{run.id}/pull-request")
+    assert "Pull request #101 opened" in open_pr(client, run.id, record.diff_sha256, resume_sha=sha)
+    assert pushes(second) == [] and refs(origin) == after_push
+    assert github_api.calls("POST").count(("POST", "/repos/octo/demo/pulls")) == 1
+    stored = svc(second).pull_requests.recorded_for(run.id)
+    assert (stored.result, stored.head_sha, stored.pushed) == ("opened", sha, True)
+    worktree = svc(second).development.workspace.publish_worktree_dir(run.repository, run.issue_number, run.id)
+    clone = svc(second).development.workspace.clone_dir(run.repository)
+    assert not worktree.exists() and git("branch", "--list", "factory/*", cwd=clone) == ""
+
+
+@pytest.mark.local_processes("git")
+def test_a_push_that_was_never_recorded_is_recognised_by_its_commit(pr_app, fake_github, github_api, origin,
+                                                                    monkeypatch):
+    client = pr_app.test_client()
+    _, run, record = succeeded_run(client, pr_app, fake_github)
+    github_api.pull_status = 500
+    assert "was pushed, but the pull request could not be opened" in open_pr(client, run.id, record.diff_sha256)
+    publish_branch(fake_github, origin, record.branch)
+    attempt = svc(pr_app).runs.list(kind=KIND_PULL_REQUEST)[0]
+    svc(pr_app).pull_request_store.update(attempt.id, pushed=False)  # as if the Factory stopped right after the push
+
+    # A second failure keeps the attempt resumable.
+    html = open_pr(client, run.id, record.diff_sha256)
+    assert "could not be opened" in html and "continues from it without pushing again" in html
+    github_api.pull_status = 201
+    assert "Pull request #101 opened" in open_pr(client, run.id, record.diff_sha256)
+    assert len(pushes(pr_app)) == 1
+
+
+@pytest.mark.local_processes("git")
+def test_a_pushed_branch_is_resumed_only_for_the_same_commit_and_a_valid_approval(pr_app, fake_github, github_api,
+                                                                                  origin):
+    client = pr_app.test_client()
+    _, run, record = succeeded_run(client, pr_app, fake_github)
+    github_api.pull_status = 403
+    open_pr(client, run.id, record.diff_sha256)
+    publish_branch(fake_github, origin, record.branch)
+    github_api.pull_status = 201
+    sha, before = fake_github.branch_shas[record.branch], refs(origin)
+    posts = len(github_api.calls("POST"))
+
+    fake_github.branch_shas[record.branch] = "d" * 40  # someone added a commit to the branch
+    assert "its commit dddddddddddd is not one that the Factory recorded" in open_pr(client, run.id,
+                                                                                    record.diff_sha256)
+    # The preview promised no push, and then the branch disappeared: confirming must not push.
+    del fake_github.branch_shas[record.branch]
+    fake_github.remote_branches.clear()
+    assert "changed on GitHub after the preview" in open_pr(client, run.id, record.diff_sha256, resume_sha=sha)
+
+    publish_branch(fake_github, origin, record.branch)
+    attempt = svc(pr_app).runs.list(kind=KIND_PULL_REQUEST)[0]
+    svc(pr_app).pull_request_store.update(attempt.id, diff_sha256="0" * 64)  # the commit holds another change
+    assert "is not one that the Factory recorded" in open_pr(client, run.id, record.diff_sha256)
+    svc(pr_app).pull_request_store.update(attempt.id, diff_sha256=record.diff_sha256)
+
+    issue = fake_github.issues[0]
+    fake_github.issues[0] = make_issue(84, issue.title, "Edited after the approval.")
+    assert "the approval no longer counts (Stale)" in open_pr(client, run.id, record.diff_sha256)
+    assert len(pushes(pr_app)) == 1 and refs(origin) == before and len(github_api.calls("POST")) == posts
 
 
 @pytest.mark.local_processes("git")

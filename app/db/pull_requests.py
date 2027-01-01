@@ -78,6 +78,15 @@ class SqlPullRequestStore:
                                  .order_by(PullRequestRow.run_id.desc()).limit(1))
             return _record(row) if row else None
 
+    def commits_for(self, development_run_id: int) -> list[PullRequestRecord]:
+        """Attempts of a development run that created a commit, newest first. `head_sha` is stored before the push,
+        so it also covers an attempt that stopped before the push was recorded."""
+        query = (select(PullRequestRow)
+                 .where(PullRequestRow.development_run_id == development_run_id, PullRequestRow.head_sha.is_not(None))
+                 .order_by(PullRequestRow.run_id.desc()))
+        with self._db.session() as session:
+            return [_record(row) for row in session.scalars(query).all()]
+
     def recorded_for_issue(self, project_slug: str, issue_number: int) -> list[PullRequestRecord]:
         """Recorded pull requests of an Issue, newest first."""
         query = (select(PullRequestRow)

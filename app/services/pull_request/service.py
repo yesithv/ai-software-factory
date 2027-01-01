@@ -6,7 +6,9 @@ Preconditions, checked when the preview opens and again on confirm:
 - it is the latest succeeded development run of that Issue and approval hash (later feedback rounds win);
 - the approval is verified again on GitHub (GET only): the current proposal, Approved, same hash;
 - no pull request is recorded for the run; one found on GitHub for `<owner>:<branch>` is recorded and shown instead;
-- the branch does not exist on GitHub yet (if it exists without a pull request, the owner deletes it);
+- the branch does not exist on GitHub yet, or it is exactly the commit that an earlier attempt of this run created
+  (then the pull request is resumed without a push); any other branch without a pull request is refused and the owner
+  decides what to do with it;
 - pull request readiness passes (App configuration, key file, installation and permissions).
 
 Publication (one lock per development run, synchronous within FACTORY_PR_TIMEOUT_SECONDS):
@@ -16,6 +18,7 @@ Publication (one lock per development run, synchronous within FACTORY_PR_TIMEOUT
 4. commit as the App's bot (`--no-verify`, `commit.gpgsign=false`, message file without BOM, no closing keywords);
 5. mint an installation token and push only that branch (token in GIT_CONFIG_* environment variables only);
 6. open the pull request to the development branch; 7. remove the temporary worktree; 8. record the result.
+When the pull request is resumed, steps 2 to 5 are skipped: only the token is minted and the pull request opened.
 """
 
 from __future__ import annotations
@@ -43,7 +46,8 @@ from ...schemas.analysis import AnalysisProposal
 from ...schemas.development import DevelopmentRecord
 from ...schemas.issue import IssueSnapshot
 from ...schemas.project import ProjectConfig
-from ...schemas.pull_request import AppInstallation, PullRequestContent, PullRequestInfo, PullRequestRecord
+from ...schemas.pull_request import (AppInstallation, InstallationToken, PullRequestContent, PullRequestInfo,
+                                     PullRequestRecord)
 from ..development.env import git_config_environment
 from ..development.git import push_refspec
 from ..development.service import DevelopmentService
@@ -110,6 +114,7 @@ class PullRequestPlan:
     proposal: AnalysisProposal | None = None
     issue: IssueSnapshot | None = None
     content: PullRequestContent | None = None
+    resume_sha: str | None = None  # the commit already on GitHub: open the pull request without a push
     warnings: list[str] = field(default_factory=list)
 
 
@@ -264,9 +269,14 @@ class PullRequestService:
                               "and approve the Issue again to get a new branch.")
             plan.existing = self._record_existing(plan, found[0])
             return plan
-        if self._github.branch_exists(project.repository, branch):
-            raise refused(f"The branch {branch} already exists on GitHub, without a pull request. Delete that branch "
-                          "on GitHub (the Factory never deletes branches or pushes with --force), then try again.")
+        remote_sha = self._github.branch_sha(project.repository, branch)
+        if remote_sha is not None:
+            if not self._is_own_commit(plan, remote_sha):
+                raise refused(f"The branch {branch} already exists on GitHub, without a pull request, and its commit "
+                              f"{remote_sha[:12]} is not one that the Factory recorded for execution #{run.id}. Check "
+                              "what it contains. If you do not need it, delete that branch on GitHub (the Factory "
+                              "never deletes branches or pushes with --force), then try again.")
+            plan.resume_sha = remote_sha
         plan.issue = self._github.get_issue(project.repository, run.issue_number)
         history = self._development.history(run)
         summary = self._development.agent_summary(record)
@@ -281,6 +291,13 @@ class PullRequestService:
         except ValueError as exc:
             raise refused(str(exc)) from exc
         return plan
+
+    def _is_own_commit(self, plan: PullRequestPlan, sha: str) -> bool:
+        """True when an earlier attempt of this same run created that commit from the same approval, base and diff."""
+        record = plan.record
+        return any(item.head_sha == sha and item.branch == plan.branch and item.approval_hash == record.approval_hash
+                   and item.base_branch == record.base_branch and item.base_sha == record.base_sha
+                   and item.diff_sha256 == record.diff_sha256 for item in self._store.commits_for(plan.run.id))
 
     def _ensure_worktree_unchanged(self, run: RunRecord, record: DevelopmentRecord) -> None:
         worktree = self._valid_worktree(run, record)
@@ -342,9 +359,11 @@ class PullRequestService:
         finally:
             lock.release()
 
-    def publish(self, project: ProjectConfig, run_id: int, *, expected_diff_sha256: str | None = None) -> PublishResult:
+    def publish(self, project: ProjectConfig, run_id: int, *, expected_diff_sha256: str | None = None,
+                expected_resume_sha: str | None = None) -> PublishResult:
         """Push the branch and open the pull request. A second request for the same run waits for the first and
-        returns its result; it never opens a second pull request."""
+        returns its result; it never opens a second pull request. `expected_resume_sha` is the commit the preview
+        showed as already on GitHub: a confirmation that promised no push never pushes."""
         with self._hold(run_id):
             existing = self._store.recorded_for(run_id)
             if existing is not None:
@@ -354,6 +373,8 @@ class PullRequestService:
                 return PublishResult(plan.existing, created=False)
             if expected_diff_sha256 and expected_diff_sha256 != plan.record.diff_sha256:
                 raise refused("The change is not the one shown in the preview. Open the preview again.")
+            if expected_resume_sha and expected_resume_sha != plan.resume_sha:
+                raise refused(f"The branch {plan.branch} changed on GitHub after the preview. Open the preview again.")
             return self._publish(plan)
 
     def _publish(self, plan: PullRequestPlan) -> PublishResult:
@@ -362,7 +383,8 @@ class PullRequestService:
         pr_run = self._create_run(plan, bot_login=installation.bot_login)
         self._store.create(pr_run.id, development_run_id=run.id, approval_hash=record.approval_hash, branch=plan.branch,
                            base_branch=record.base_branch, base_sha=record.base_sha or "",
-                           diff_sha256=record.diff_sha256 or "", title=content.title, bot_login=installation.bot_login)
+                           diff_sha256=record.diff_sha256 or "", title=content.title, bot_login=installation.bot_login,
+                           head_sha=plan.resume_sha, pushed=plan.resume_sha is not None)
         context = {"run_id": pr_run.id, "project": run.project_slug, "issue": run.issue_number}
         warnings = list(plan.warnings)
         try:
@@ -397,6 +419,9 @@ class PullRequestService:
         git = self._workspace.git
         self._runs.set_progress(pr_run_id, "Removing the development worktree")
         self._retire_worktree(run, record, deadline)
+
+        if plan.resume_sha:
+            return self._resume(plan, pr_run_id, deadline, warnings)
 
         clone = self._workspace.ensure_clone(repository, timeout_s=deadline.check("cloning the repository"))
         worktree = self._workspace.ensure_worktree_path(
@@ -465,21 +490,45 @@ class PullRequestService:
                      push_refspec(branch)], cwd=worktree, timeout_s=deadline.check("git push"),
                     env=push_environment(token.value, hooks))
             self._store.update(pr_run_id, pushed=True)
-            self._runs.set_progress(pr_run_id, f"Opening the pull request to {record.base_branch}")
-            deadline.check("opening the pull request")
-            try:
-                return self._writer.create_pull_request(repository, token, head=branch, base=record.base_branch,
-                                                        title=content.title, body=content.body), True
-            except (GitHubError, WriteNotAllowed) as exc:
-                if isinstance(exc, GitHubError) and exc.status_code == 422:
-                    owner = repository.split("/", 1)[0]
-                    found = self._github.find_pull_requests(repository, owner, branch)
-                    if found:
-                        return found[0], False
-                raise PullRequestError(f"The branch {branch} was pushed, but the pull request could not be opened: "
-                                       f"{exc}", detail=exc.detail if isinstance(exc, GitHubError) else None) from None
+            return self._create(plan, pr_run_id, token, deadline)
         finally:
             forget_secret(token.value)
+
+    def _resume(self, plan: PullRequestPlan, pr_run_id: int, deadline: Deadline,
+                warnings: list[str]) -> tuple[PullRequestInfo, bool]:
+        """Finish an attempt that stopped after its push: the branch on GitHub is already this run's own commit."""
+        repository = plan.project.repository
+        worktree = self._workspace.publish_worktree_dir(repository, plan.run.issue_number, plan.run.id)
+        try:
+            self._workspace.discard(repository, worktree, plan.branch)  # what the interrupted attempt left behind
+        except FactoryError as exc:
+            warnings.append(f"Could not clean up the temporary worktree or local branch at {worktree}: {exc.message}")
+            log.warning("%s", warnings[-1], extra={"run_id": pr_run_id})
+        deadline.check("creating the installation token")
+        assert plan.installation is not None
+        token = self._writer.mint_token(plan.installation, repository)
+        try:
+            return self._create(plan, pr_run_id, token, deadline)
+        finally:
+            forget_secret(token.value)
+
+    def _create(self, plan: PullRequestPlan, pr_run_id: int, token: InstallationToken,
+                deadline: Deadline) -> tuple[PullRequestInfo, bool]:
+        """Open the pull request for the branch on GitHub, or return the one that GitHub already has."""
+        repository, branch, base, content = plan.project.repository, plan.branch, plan.record.base_branch, plan.content
+        assert content is not None
+        self._runs.set_progress(pr_run_id, f"Opening the pull request to {base}")
+        deadline.check("opening the pull request")
+        try:
+            return self._writer.create_pull_request(repository, token, head=branch, base=base, title=content.title,
+                                                    body=content.body), True
+        except (GitHubError, WriteNotAllowed) as exc:
+            if isinstance(exc, GitHubError) and exc.status_code == 422:
+                found = self._github.find_pull_requests(repository, repository.split("/", 1)[0], branch)
+                if found:
+                    return found[0], False
+            raise PullRequestError(f"The branch {branch} was pushed, but the pull request could not be opened: "
+                                   f"{exc}", detail=exc.detail if isinstance(exc, GitHubError) else None) from None
 
     def _retire_worktree(self, run: RunRecord, record: DevelopmentRecord, deadline: Deadline) -> None:
         """Step 1: the stored patch is the source of truth, so the run's own worktree is removed first (after

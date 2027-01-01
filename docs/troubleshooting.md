@@ -21,7 +21,8 @@
 | Development failed with `CHECKS_FAILED` | Read the check logs on the run page; the agent had `FACTORY_CODING_MAX_ATTEMPTS` sessions to fix them |
 | **Discard workspace** fails | Windows cannot delete the folder while a program uses it: press `q` in the terminal running `flutter run`, close terminals whose current folder is inside the worktree, then click **Discard workspace** again |
 | **Open pull request** is disabled | Read the reason under the button. *Not configured*: set the two App variables and restart. A later succeeded run of the same approval must be published instead |
-| Pull request refused: *The branch ... already exists on GitHub, without a pull request* | Delete that branch on GitHub (the Factory never deletes branches or force-pushes), then open the pull request again |
+| Pull request refused: *The branch ... already exists on GitHub, and its commit ... is not one that the Factory recorded* | Somebody changed the branch, or another run pushed it. Check what it contains. If you do not need it, delete that branch on GitHub (the Factory never deletes branches or force-pushes), then open the pull request again |
+| A pull request failed or was interrupted after the push | Click **Open pull request** again: the Factory continues from its own commit without pushing again |
 | Pull request refused: *The worktree changed after the run* | Discard the workspace (the stored `diff.patch` is published) or start a new run |
 | **Settings → Pull request readiness** shows *Not ready* | Follow the failed line: key file outside the repository and workspaces, App installed on the repository, Contents and Pull requests set to Read and write |
 | `Configuration error: FACTORY_WORKSPACES_DIR ... must be outside the Factory repository` | Point it to a folder outside this repository, for example `C:\YesithV\AI-Fatory\factory-workspaces` |

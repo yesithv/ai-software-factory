@@ -150,7 +150,8 @@ def pull_request_open(run_id: int):
         flash("The form did not include the diff SHA-256 from the preview. Open the preview again.", "error")
         return redirect(url_for("runs.detail", run_id=run_id, _anchor="pull-request"))
     try:
-        result = services().pull_requests.publish(project, run_id, expected_diff_sha256=expected)
+        result = services().pull_requests.publish(project, run_id, expected_diff_sha256=expected,
+                                                  expected_resume_sha=request.form.get("resume_sha") or None)
     except FactoryError as exc:
         flash(_error_text(exc), "error")
         return redirect(url_for("runs.detail", run_id=run_id, _anchor="pull-request"))

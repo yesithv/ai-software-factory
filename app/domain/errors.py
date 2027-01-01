@@ -134,8 +134,8 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
     ),
     "PULL_REQUEST_FAILED": ErrorInfo(
         "The pull request could not be opened",
-        "Read the message above. If the branch was already pushed, open the pull request on GitHub yourself, or "
-        "delete the branch on GitHub and try again. The Factory never pushes with --force.",
+        "Read the message above, fix the cause and open the pull request again. If the branch was already pushed, the "
+        "Factory continues from it without pushing again.",
     ),
     "PROMOTION_REFUSED": ErrorInfo(
         "The promotion cannot be opened",
