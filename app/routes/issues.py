@@ -172,7 +172,7 @@ def _render_detail(number: int, *, proposal_id: str | None, evidence_id: int | N
         active_run=active_run,
         queue_position=queue_position,
         outdated=bool(shown and shown.is_outdated_for(issue.body_hash)),
-        model=svc.analysis.model,
+        model=svc.stage_models.llm().model,
         evidence=shown_evidence,
         evidence_history=evidence_history,
         latest_evidence_id=latest_evidence_id,

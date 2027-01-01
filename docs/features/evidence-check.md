@@ -12,7 +12,7 @@ the Factory runs an Evidence Check, and **Re-run evidence check** on the Issue p
    removed, accents kept), two GitHub searches (Issues in any state and merged pull requests), the open-Issue list
    ranked locally, and GitHub's own links: timeline cross-references, the pull requests of commits that closed the
    Issue, `#N` mentions and (with a token) GraphQL closing references.
-2. **Assessment** (`evidence-assessment/v1`): the local model sees the top candidates labelled `C1 … Ck` (not by
+2. **Assessment** (`evidence-assessment/v1`): the analysis model sees the top candidates labelled `C1 … Ck` (not by
    their GitHub number) inside untrusted-data fences and gives each a relation: *possible duplicate*, *possibly
    resolved by*, *related* or *not related*, with short quotes.
 3. **Validation** (deterministic, can only remove or downgrade): unknown IDs are dropped; *possibly resolved by*

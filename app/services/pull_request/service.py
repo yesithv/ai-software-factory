@@ -277,7 +277,7 @@ class PullRequestService:
                 proposal=proposal, record=record, run_id=run.id, agent_summary=summary.text if summary else None,
                 approval_comment_url=decision.comment_url if decision else record.approval_comment_url,
                 verified_at=decision.verified_at if decision else None,
-                issue_ai_credits=history.issue_ai_credits, issue_runs=history.issue_runs))
+                issue_cost_text=history.issue_cost_text, issue_runs=history.issue_runs))
         except ValueError as exc:
             raise refused(str(exc)) from exc
         return plan

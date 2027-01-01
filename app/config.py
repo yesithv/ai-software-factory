@@ -13,6 +13,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlparse
 
+from .domain.coding_agents import CODING_AGENTS, CodingAgentInfo
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_WORKSPACES_DIR = PROJECT_ROOT.parent / "factory-workspaces"
 
@@ -20,7 +22,7 @@ DEFAULT_OLLAMA_MODEL = "llama3.2:latest"
 DEFAULT_APPROVER_LOGIN = "yesithv"
 HARD_MAX_BATCH_SIZE = 20
 GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
-MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$")
+MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$")
 # GitHub App client IDs look like "Iv23li..." (older Apps: "Iv1.<hex>"). Never a secret, but validated for typos.
 APP_CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9.]{8,64}$")
 # Copilot CLI 1.0.129 rejects --max-ai-credits below 30 ("Use at least 30 AI credits").
@@ -116,15 +118,18 @@ class Settings:
     ollama_allow_remote: bool = False
     ollama_num_ctx: int = 8192
     llm_max_attempts: int = 2
+    analysis_timeout_s: int = 300  # one answer of Claude Code or the Copilot CLI (Ollama has its own limit)
 
     # The only GitHub account whose Issue comments can approve, request changes on or reject a proposal.
     approver_login: str = DEFAULT_APPROVER_LOGIN
 
     # Approved development (Slice 8): managed clones, worktrees and run artifacts live outside this repository.
     workspaces_dir: Path = DEFAULT_WORKSPACES_DIR
-    coding_agent_cmd: str = "copilot"
+    coding_agent: str = "copilot"  # a key of CODING_AGENTS
+    coding_agent_cmd: str | None = None  # None: the agent's usual executable name
     coding_model: str | None = None
-    coding_max_ai_credits: int = 60
+    coding_max_ai_credits: int = 60  # Copilot CLI only
+    coding_max_budget_usd: float = 5.0  # Claude Code only (its own estimate at API prices)
     coding_timeout_s: int = 1800
     coding_max_attempts: int = 2
     check_timeout_s: int = 900
@@ -142,6 +147,21 @@ class Settings:
     @property
     def github_token_configured(self) -> bool:
         return bool(self.github_token)
+
+    @property
+    def coding_agent_info(self) -> CodingAgentInfo:
+        return CODING_AGENTS[self.coding_agent]
+
+    @property
+    def coding_agent_executable(self) -> str:
+        return self.coding_agent_cmd or self.coding_agent_info.executable
+
+    @property
+    def coding_model_name(self) -> str | None:
+        """The model passed to the agent; None uses the CLI's own default."""
+        if self.coding_agent == "ollama":
+            return self.coding_model or self.ollama_model
+        return self.coding_model or self.coding_agent_info.default_model
 
     @property
     def resolved_database_url(self) -> str:
@@ -180,10 +200,12 @@ class Settings:
             raise ConfigError(
                 f"FACTORY_WORKSPACES_DIR ({self.workspaces_dir}) must be outside the Factory repository "
                 f"({PROJECT_ROOT}). The coding agent must never work inside the Factory's own source folder.")
-        if not self.coding_agent_cmd or any(ch in self.coding_agent_cmd for ch in '"&|<>^%'):
-            raise ConfigError("FACTORY_CODING_AGENT_CMD must be the Copilot CLI executable name or path.")
+        if self.coding_agent not in CODING_AGENTS:
+            raise ConfigError(f"FACTORY_CODING_AGENT must be {', '.join(CODING_AGENTS)}; got {self.coding_agent!r}.")
+        if self.coding_agent_cmd is not None and any(ch in self.coding_agent_cmd for ch in '"&|<>^%'):
+            raise ConfigError("FACTORY_CODING_AGENT_CMD must be the coding agent's executable name or path.")
         if self.coding_model is not None and not MODEL_NAME_RE.match(self.coding_model):
-            raise ConfigError(f"FACTORY_CODING_MODEL must be a model name such as gpt-5; got {self.coding_model!r}.")
+            raise ConfigError(f"FACTORY_CODING_MODEL must be a model name such as gpt-5 or opus; got {self.coding_model!r}.")
         if self.github_app_client_id is not None and not APP_CLIENT_ID_RE.match(self.github_app_client_id):
             raise ConfigError("FACTORY_GITHUB_APP_CLIENT_ID must be the App's client ID (for example Iv23li...).")
         return self
@@ -221,11 +243,14 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         ollama_allow_remote=_env_bool(env, "OLLAMA_ALLOW_REMOTE", False),
         ollama_num_ctx=_env_int(env, "OLLAMA_NUM_CTX", 8192, 2048, 131072),
         llm_max_attempts=_env_int(env, "LLM_MAX_ATTEMPTS", 2, 1, 5),
+        analysis_timeout_s=_env_int(env, "FACTORY_ANALYSIS_TIMEOUT_SECONDS", 300, 30, 1800),
         approver_login=(_env_str(env, "FACTORY_APPROVER_LOGIN", DEFAULT_APPROVER_LOGIN) or "").lstrip("@"),
         workspaces_dir=Path(_env_str(env, "FACTORY_WORKSPACES_DIR", str(DEFAULT_WORKSPACES_DIR))),
-        coding_agent_cmd=_env_str(env, "FACTORY_CODING_AGENT_CMD", "copilot"),
+        coding_agent=(_env_str(env, "FACTORY_CODING_AGENT", "copilot") or "").lower(),
+        coding_agent_cmd=_env_str(env, "FACTORY_CODING_AGENT_CMD"),
         coding_model=_env_str(env, "FACTORY_CODING_MODEL"),
         coding_max_ai_credits=_env_int(env, "FACTORY_CODING_MAX_AI_CREDITS", 60, MIN_AI_CREDITS, 1000),
+        coding_max_budget_usd=_env_float(env, "FACTORY_CODING_MAX_BUDGET_USD", 5.0, 0.5, 100.0),
         coding_timeout_s=_env_int(env, "FACTORY_CODING_TIMEOUT_SECONDS", 1800, 60, 14400),
         coding_max_attempts=_env_int(env, "FACTORY_CODING_MAX_ATTEMPTS", 2, 1, 5),
         check_timeout_s=_env_int(env, "FACTORY_CHECK_TIMEOUT_SECONDS", 900, 30, 7200),

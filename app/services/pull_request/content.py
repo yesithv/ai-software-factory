@@ -158,7 +158,7 @@ class PullRequestInputs:
     agent_summary: str | None
     approval_comment_url: str | None
     verified_at: datetime | None
-    issue_ai_credits: float
+    issue_cost_text: str
     issue_runs: int
 
 
@@ -213,7 +213,7 @@ def build_content(inputs: PullRequestInputs) -> PullRequestContent:
             f"- Approval comment: {inputs.approval_comment_url or 'not recorded'}",
             f"- Verified by the Factory on GitHub: {verified}", "",
             "## Cost", "",
-            f"- AI credits for Issue #{number}: {inputs.issue_ai_credits:.2f} "
+            f"- Coding agent, Issue #{number}: {inputs.issue_cost_text} "
             f"({runs} development run{'s' if runs != 1 else ''})", "",
             "## Provenance", "",
             f"- Factory run: #{inputs.run_id}",

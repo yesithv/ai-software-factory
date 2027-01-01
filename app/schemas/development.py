@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from ..domain.coding_agents import cost_text
+
 CheckStatus = Literal["passed", "failed", "timeout", "error"]
 AttemptStatus = Literal["completed", "failed", "timeout", "error"]
 # "continued": a later feedback run took over this run's worktree (it owns it now).
@@ -51,12 +53,17 @@ class AgentAttempt(BaseModel):
     status: AttemptStatus
     exit_code: int | None = None
     duration_ms: int = 0
-    ai_credits: float | None = None
+    ai_credits: float | None = None  # GitHub Copilot CLI
+    estimated_cost_usd: float | None = None  # Claude Code, estimated at API prices
     models: list[str] = Field(default_factory=list)
     started_at: datetime
     folder: str  # relative to the run directory, for example "attempt-1"
     retry_context: bool = False  # the prompt included the output of failed checks
     checks: list[CheckResult] = Field(default_factory=list)
+
+    @property
+    def cost_text(self) -> str | None:
+        return cost_text(self.ai_credits, self.estimated_cost_usd)
 
     @property
     def label(self) -> tuple[str, str]:
@@ -88,7 +95,8 @@ class DevelopmentRecord(BaseModel):
     cli_version: str | None = None
     requested_model: str | None = None
     models_used: list[str] = Field(default_factory=list)
-    ai_credits: float | None = None
+    ai_credits: float | None = None  # GitHub Copilot CLI
+    estimated_cost_usd: float | None = None  # Claude Code, estimated at API prices
     attempts: list[AgentAttempt] = Field(default_factory=list)
     checks: list[CheckResult] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
@@ -103,6 +111,10 @@ class DevelopmentRecord(BaseModel):
     feedback_round: int = 0
     created_at: datetime
     updated_at: datetime
+
+    @property
+    def cost_text(self) -> str | None:
+        return cost_text(self.ai_credits, self.estimated_cost_usd)
 
     @property
     def has_workspace(self) -> bool:

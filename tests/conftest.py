@@ -392,17 +392,32 @@ def _block_processes(request, monkeypatch):
     monkeypatch.setattr(process_module, "ALLOWED_EXECUTABLES_FOR_TESTS", allowed)
 
 
+COPILOT_HELP = """Configuration Settings:
+
+  `mode`: something else.
+    - "manual"
+
+  `model`: AI model to use for Copilot CLI.
+    - "claude-sonnet-5.5"
+    - "gpt-6-sol"
+
+  `theme`: colors.
+    - "dark"
+"""
+
+
 class FakeProcessRunner:
-    """Scripted ProcessRunner. Handlers are keyed by executable name (git, copilot, flutter) and receive a Call;
+    """Scripted ProcessRunner. Handlers are keyed by executable name (git, copilot, claude, flutter) and receive a Call;
     they return a ProcessResult or (exit_code, stdout). Unscripted commands succeed with empty output."""
 
-    TOOLS = {"copilot": r"C:\fake\copilot.exe", "git": r"C:\fake\git.exe", "flutter": r"C:\fake\flutter\bin\flutter.bat"}
+    TOOLS = {"copilot": r"C:\fake\copilot.exe", "claude": r"C:\fake\claude.exe",
+             "git": r"C:\fake\git.exe", "flutter": r"C:\fake\flutter\bin\flutter.bat"}
 
     def __init__(self) -> None:
         self.calls: list[FakeCall] = []
         self.missing: set[str] = set()
         self.handlers: dict[str, Callable[[FakeCall], Any]] = {}
-        self.versions = {"copilot": "GitHub Copilot CLI 1.0.129.", "git": "git version 2.45.1.windows.1",
+        self.versions = {"copilot": "GitHub Copilot CLI 1.0.129.", "claude": "2.1.358 (Claude Code)", "git": "git version 2.45.1.windows.1",
                          "flutter": '{"frameworkVersion": "3.44.8", "channel": "stable"}'}
 
     def which(self, name: str, env: dict[str, str]) -> str | None:
@@ -421,6 +436,8 @@ class FakeProcessRunner:
         handler = self.handlers.get(stem)
         if args[1:2] == ["--version"]:
             outcome = (0, self.versions.get(stem, ""))
+        elif args[1:] == ["help", "config"]:
+            outcome = (0, COPILOT_HELP)
         elif handler is not None:
             outcome = handler(call)
         else:

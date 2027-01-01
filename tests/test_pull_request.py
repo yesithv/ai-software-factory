@@ -485,7 +485,7 @@ def inputs(**overrides) -> PullRequestInputs:
             "agent_summary": "Changed lib/top_bar.dart.\n\n## Assumptions\n- The Store tile is the reference.\n"
                              "- Resolves #7 by the way, see @someone ```break```\n\n## Checks\nAll passed.",
             "approval_comment_url": "https://github.com/yesithv/demo/issues/94#issuecomment-1",
-            "verified_at": datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc), "issue_ai_credits": 18.7,
+            "verified_at": datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc), "issue_cost_text": "18.7 AI credits",
             "issue_runs": 1}
     data.update(overrides)
     return PullRequestInputs(**data)
@@ -500,7 +500,7 @@ def test_pull_request_body_has_every_section_and_no_closing_keyword():
                      "`test/top_bar_test.dart` — Added (+5 −0)", "## Checks run by the Factory",
                      "`flutter test` — Passed (1 min 4 s)", "## Agent assumptions", "The Store tile is the reference.",
                      "## Approval", "`d30b734c1b26`", "#issuecomment-1", "2026-12-28 12:00 UTC", "## Cost",
-                     "AI credits for Issue #94: 18.70 (1 development run)", "## Provenance", "Factory run: #9",
+                     "Coding agent, Issue #94: 18.7 AI credits (1 development run)", "## Provenance", "Factory run: #9",
                      f"`{'e' * 64}`", "Refs #94"):
         assert expected in body, expected
     assert body.rstrip().endswith(FINAL_LINE)

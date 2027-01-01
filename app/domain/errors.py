@@ -46,17 +46,20 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
         "Check your internet connection or proxy settings (HTTPS_PROXY), then click Refresh.",
     ),
     "LLM_UNAVAILABLE": ErrorInfo(
-        "Ollama is not reachable",
-        "Start Ollama (run 'ollama serve' or open the Ollama app) and confirm OLLAMA_BASE_URL. "
-        "Then run the analysis again.",
+        "The analysis model is not available",
+        "With Ollama: start it (run 'ollama serve' or open the Ollama app) and confirm OLLAMA_BASE_URL. With Claude or "
+        "Copilot: check that you are signed in and have usage left. Or choose another model in Settings → Models by "
+        "stage. Then run the analysis again.",
     ),
     "LLM_MODEL_NOT_FOUND": ErrorInfo(
         "Model not available in Ollama",
-        "Download the model with 'ollama pull <model>' or change OLLAMA_MODEL, then restart the Factory.",
+        "Download the model with 'ollama pull <model>' or choose another one in Settings → Models "
+        "by stage.",
     ),
     "LLM_TIMEOUT": ErrorInfo(
         "The model took too long to respond",
-        "Large issues or a busy machine can slow the model down. Increase OLLAMA_TIMEOUT_SECONDS or try again later.",
+        "Large issues or a busy machine can slow the model down. Increase OLLAMA_TIMEOUT_SECONDS (Ollama) "
+        "or FACTORY_ANALYSIS_TIMEOUT_SECONDS (Claude and Copilot), or try again later.",
     ),
     "LLM_INVALID_OUTPUT": ErrorInfo(
         "The model returned an invalid analysis",
@@ -96,7 +99,7 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
     ),
     "DEVELOPMENT_NOT_READY": ErrorInfo(
         "This PC is not ready for development",
-        "Open Settings → Development readiness: install and sign in to GitHub Copilot CLI (/login), install Git and "
+        "Open Settings → Development readiness: install the coding agent and sign in to it, install Git and "
         "the project's toolchain, and set FACTORY_WORKSPACES_DIR to a folder outside the Factory repository.",
     ),
     "DEVELOPMENT_BUSY": ErrorInfo(
@@ -158,8 +161,9 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
     ),
     "CODING_AGENT_FAILED": ErrorInfo(
         "The coding agent failed",
-        "Read the agent's logs below (stderr shows sign-in, quota and AI credit limit errors). Check that "
-        "'copilot' works in a terminal and that you are signed in with /login, then discard the workspace and "
+        "Read the agent's logs below (stderr shows sign-in, quota and spending limit errors). Check that "
+        "'copilot' or 'claude' (the one in Settings) works in a terminal and that you are signed in with /login, or choose another model "
+        "in Settings → Models by stage. Then discard the workspace and "
         "start again.",
     ),
     "CODING_AGENT_TIMEOUT": ErrorInfo(

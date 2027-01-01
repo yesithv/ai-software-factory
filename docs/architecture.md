@@ -6,8 +6,8 @@ A modular monolith with ports and adapters (Flask, SQLite, Jinja). Providers are
 interfaces.
 
 ```
-GitHub (read) ──► services ──► Ollama (local model)
-                     │  ├────► Copilot CLI in an isolated worktree
+GitHub (read) ──► services ──► Ollama (local model), Claude Code or Copilot CLI (analysis)
+                     │  ├────► Claude Code or Copilot CLI in an isolated worktree
                      │  └────► GitHub App writer (branch push, pull requests)
                      ▼
                SQLite (instance\factory.db)
@@ -33,7 +33,7 @@ app/
                 approval_service, project_status_service, execution, scheduler + worker, issues, projects, health
   services/development/
                 process (argument lists, timeouts that kill the tree), env (allowlisted environment), git (command
-                guard), workspace (managed clone, worktrees, diff), agent (Copilot CLI flags), checks (stack
+                guard), workspace (managed clone, worktrees, diff), agent and claude_agent (CLI flags), checks (stack
                 profiles), guards (scope and secrets), images (GET-only downloads), readiness, service (start,
                 execute, discard)
   services/pull_request/
@@ -67,12 +67,13 @@ The pages poll `GET /api/runs?ids=…` and `GET /api/runs/<id>` (read-only JSON)
 
 ## Database
 
-SQLite with WAL mode and foreign keys, schema version 7 (see
+SQLite with WAL mode and foreign keys, schema version 9 (see
 [database upgrades](getting-started.md#database-upgrades)).
 
 | Table | Content |
 |---|---|
 | `projects` | Managed repositories |
+| `stage_models` | The provider and model chosen for each stage (analysis, development) |
 | `issue_snapshots` | The Issue text an analysis or Evidence Check was based on (a re-run linked to a proposal reuses that proposal's snapshot) |
 | `proposals` | AI analysis proposals |
 | `runs` | Execution history |

@@ -518,10 +518,12 @@ def dev_app(settings, fake_github, fake_llm, origin):
     application.extensions["factory"].close()
 
 
-def run_development(client, app, fake_github, *, agent, flutter=None):
+def run_development(client, app, fake_github, *, agent, flutter=None, claude_agent=None):
     runner = app.config["runner"]
     ref = approve(client, app, fake_github)
     runner.handlers["copilot"] = agent
+    if claude_agent is not None:
+        runner.handlers["claude"] = claude_agent
     if flutter is not None:
         runner.handlers["flutter"] = flutter
     start(client, approval_hash=ref.approval_hash)
@@ -908,7 +910,7 @@ def test_try_again_with_feedback_continues_the_same_worktree_in_a_new_session(de
     html = client.get(f"/executions/{second.id}").get_data(as_text=True)
     page = visible_text(html)
     for expected in ("Feedback history", "First implementation", "Feedback round 1", "Owner feedback:",
-                     "The roulette icon is still smaller than the shop icon.", "AI credits for Issue #84", "3.5",
+                     "The roulette icon is still smaller than the shop icon.", "Cost of Issue #84", "3.5 AI credits",
                      "total of 2 development runs", "Try again with feedback", "Discard workspace"):
         assert expected in page, expected
     assert f'continuing <a href="/executions/{first.id}">execution #{first.id}</a> in the same worktree' in html

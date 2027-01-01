@@ -417,7 +417,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .query-list { margin: 0.4rem 0 0; padding-left: 1.1rem; display: grid; gap: 0.35rem; overflow-wrap: anywhere; }
 .query-list code { white-space: normal; overflow-wrap: anywhere; }
 .evidence-more { margin-bottom: 0.75rem; }
-.form-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; margin-bottom: 1rem; }
+.form-stack { display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; margin-bottom: 1rem; }
 .form-stack .btn { justify-self: start; }
 .field-help, .field-error { overflow-wrap: anywhere; }
 /* Long unbroken words or URLs in GitHub titles must wrap instead of widening the page. */

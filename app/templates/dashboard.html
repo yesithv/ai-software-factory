@@ -65,13 +65,13 @@
       <li>
         {% if llm_health and llm_health.ok %}
           <span class="status-dot status-ok" aria-hidden="true"></span>
-          <span><strong>Ollama</strong> — Connected ({{ llm_health.model }})</span>
+          <span><strong>{{ analysis_label(llm_health.provider) }}</strong> — {{ "Connected" if llm_health.base_url else "Ready" }} ({{ llm_health.model }})</span>
         {% elif llm_health %}
           <span class="status-dot status-error" aria-hidden="true"></span>
-          <span><strong>Ollama</strong> — {{ llm_health.message }}</span>
+          <span><strong>{{ analysis_label(llm_health.provider) }}</strong> — {{ llm_health.message }}</span>
         {% else %}
           <span class="status-dot status-unknown" aria-hidden="true"></span>
-          <span><strong>Ollama</strong> — Not configured</span>
+          <span><strong>Analysis model</strong> — Not configured</span>
         {% endif %}
       </li>
       <li>{{ worker_status(worker) }}</li>
@@ -142,7 +142,7 @@
     {% else %}
       <p>{{ ui.run_state_badge(dev_run) }} <a href="{{ url_for('runs.detail', run_id=dev_run.id) }}">Execution #{{ dev_run.id }}</a> · Issue #{{ dev_run.issue_number }} {{ dev_run.issue_title or "" }}
         <span class="muted small" title="{{ (dev_run.finished_at or dev_run.queued_at)|utc }}">{{ (dev_run.finished_at or dev_run.queued_at)|reltime }}</span>
-        {%- if latest_development.record and latest_development.record.ai_credits is not none %} · <span class="small">{{ latest_development.record.ai_credits|round(2) }} AI credits</span>{% endif %}
+        {%- if latest_development.record and latest_development.record.cost_text %} · <span class="small">{{ latest_development.record.cost_text }}</span>{% endif %}
       </p>
     {% endif %}
   </div>
@@ -204,10 +204,10 @@
   <div class="card-header"><h2>Factory pipeline</h2></div>
   <ol class="pipeline">
     <li class="pipeline-step is-available"><span class="step-title">GitHub Issue</span><span class="step-text">Read from GitHub (read-only)</span>{{ ui.badge("Available", "success") }}</li>
-    <li class="pipeline-step is-available"><span class="step-title">AI analysis</span><span class="step-text">Local LLM proposal, run in the background</span>{{ ui.badge("Available", "success") }}</li>
+    <li class="pipeline-step is-available"><span class="step-title">AI analysis</span><span class="step-text">AI proposal, run in the background</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step is-available"><span class="step-title">Evidence check</span><span class="step-text">Possible duplicates, resolved work and GitHub links (read-only)</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step is-available"><span class="step-title">Human approval</span><span class="step-text">Your Issue comment, verified by the Factory (read-only)</span>{{ ui.badge("Available", "success") }}</li>
-    <li class="pipeline-step is-available"><span class="step-title">Automated development</span><span class="step-text">Copilot CLI in an isolated worktree; checks run by the Factory</span>{{ ui.badge("Available", "success") }}</li>
+    <li class="pipeline-step is-available"><span class="step-title">Automated development</span><span class="step-text">Coding agent in an isolated worktree; checks run by the Factory</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step is-available"><span class="step-title">Pull request</span><span class="step-text">Opened with a separate bot identity, reviewed and merged by a human</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step is-available"><span class="step-title">Promotion</span><span class="step-text">One pull request from {{ project.dev_branch }} to {{ project.stable_branch }}, merged by a human</span>{{ ui.badge("Available", "success") }}</li>
     <li class="pipeline-step"><span class="step-title">Deployment</span><span class="step-text">Existing GitHub Actions</span>{{ ui.badge("In GitHub", "info") }}</li>

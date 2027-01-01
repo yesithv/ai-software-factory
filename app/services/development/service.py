@@ -19,12 +19,13 @@ import shutil
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 from ...config import Settings
 from ...db.development import SqlDevelopmentStore
 from ...db.proposals import SqlProposalStore
 from ...db.runs import DuplicateRunError, RunRecord, RunRepository
+from ...domain.coding_agents import COPILOT, CodingAgentInfo, agent_for_provider, cost_text
 from ...domain.errors import DevelopmentError, FactoryError, InputError, PolicyViolation
 from ...domain.states import ACTIVE_STATES, KIND_DEVELOPMENT, RunState
 from ...logging_setup import get_logger
@@ -33,7 +34,9 @@ from ...ports.github import GitHubReader
 from ...prompts.coding_task import PROMPT_VERSION, build_feedback_prompt, build_retry_prompt, build_task, strip_markup
 from ...schemas.development import MAX_FEEDBACK_CHARS, AgentAttempt, DevelopmentRecord
 from ...schemas.project import ProjectConfig
+from ...domain.stages import CLI_DEFAULT
 from ..approval_service import ApprovalService
+from ..stage_models import StageModels
 from ..worker import AnalysisWorker, QueueFullError
 from .checks import RETRY_TAIL_LINES, CheckRunner, StackProfile, profile_for, read_tail
 from .guards import result_warnings, scope_violations, secret_findings
@@ -47,9 +50,15 @@ log = get_logger("development")
 MAX_SUMMARY_CHARS = 20_000
 MAX_DIFF_VIEW_BYTES = 400_000
 MAX_ARTIFACT_BYTES = 2_000_000
-ATTEMPT_FILES = ("prompt.md", "stdout.log", "stderr.log", "session.md", "usage.json")
+ATTEMPT_FILES = ("prompt.md", "stdout.log", "stderr.log", "session.md", "session.jsonl", "usage.json")
 # Runs that "Try again with feedback" can continue (interrupted runs can only be discarded).
 FEEDBACK_STATES = frozenset({RunState.SUCCEEDED, RunState.FAILED})
+
+
+def _total(values: Iterable[float | None]) -> float | None:
+    """The sum of the reported values, or None when none was reported."""
+    reported = [value for value in values if value is not None]
+    return round(sum(reported), 4) if reported else None
 
 
 def _utcnow() -> datetime:
@@ -70,7 +79,8 @@ class DevelopmentPanel:
     latest: DevelopmentView | None
     readiness: Readiness | None = None
     blocker: tuple[str, int] | None = None
-    max_ai_credits: int = 0
+    agent: CodingAgentInfo = COPILOT
+    limit_text: str = ""
     max_attempts: int = 0
     dev_branch: str = "dev"
 
@@ -93,14 +103,19 @@ class TextExcerpt:
 
 @dataclass(frozen=True)
 class FeedbackHistory:
-    """The runs that worked in one worktree (the first implementation, then each feedback round), and the AI
-    credits of every development run of the Issue."""
+    """The runs that worked in one worktree (the first implementation, then each feedback round), and what
+    every development run of the Issue cost."""
 
     chain: list[DevelopmentView]
     previous_run_id: int | None
     next_run_id: int | None
-    issue_ai_credits: float
+    issue_ai_credits: float | None
+    issue_estimated_cost_usd: float | None
     issue_runs: int
+
+    @property
+    def issue_cost_text(self) -> str:
+        return cost_text(self.issue_ai_credits, self.issue_estimated_cost_usd) or "Not reported"
 
 
 @dataclass
@@ -114,7 +129,7 @@ class _Progress:
 class DevelopmentService:
     def __init__(self, *, settings: Settings, runs: RunRepository, store: SqlDevelopmentStore,
                  proposals: SqlProposalStore, approvals: ApprovalService, github: GitHubReader,
-                 workspace: WorkspaceManager, agent: CodingAgentRunner, checks: CheckRunner, images: ImageDownloader,
+                 workspace: WorkspaceManager, models: StageModels, checks: CheckRunner, images: ImageDownloader,
                  readiness: ReadinessProbe, is_alive: Callable[[int | None], bool] = pid_alive) -> None:
         self._settings = settings
         self._runs = runs
@@ -123,7 +138,7 @@ class DevelopmentService:
         self._approvals = approvals
         self._github = github
         self._workspace = workspace
-        self._agent = agent
+        self._models = models
         self._checks = checks
         self._images = images
         self._readiness = readiness
@@ -179,9 +194,9 @@ class DevelopmentService:
             chain.append(DevelopmentView(by_id[current], records.get(current)))
             current = children.get(current)
         record = records.get(run.id)
-        credits = sum(item.ai_credits for item in records.values() if item.ai_credits is not None)
         return FeedbackHistory(chain=chain, previous_run_id=record.parent_run_id if record else None,
-                               next_run_id=children.get(run.id), issue_ai_credits=round(credits, 4),
+                               next_run_id=children.get(run.id), issue_ai_credits=_total(item.ai_credits for item in records.values()),
+                               issue_estimated_cost_usd=_total(item.estimated_cost_usd for item in records.values()),
                                issue_runs=len(runs))
 
     def panel(self, project: ProjectConfig, number: int, approved: bool) -> DevelopmentPanel:
@@ -190,7 +205,7 @@ class DevelopmentService:
         if not approved:
             return DevelopmentPanel(latest=latest)
         return DevelopmentPanel(latest=latest, readiness=self.readiness(project), blocker=self.blocker(project, number),
-                                max_ai_credits=self._settings.coding_max_ai_credits,
+                                agent=self._models.agent().info, limit_text=self._models.agent().limit_text,
                                 max_attempts=self._settings.coding_max_attempts, dev_branch=project.dev_branch)
 
     def blocker(self, project: ProjectConfig, number: int) -> tuple[str, int] | None:
@@ -239,9 +254,9 @@ class DevelopmentService:
                                    code="DEVELOPMENT_NOT_READY")
 
     def _create_run(self, project: ProjectConfig, number: int, issue_title: str, trigger: str) -> RunRecord:
+        agent = self._models.agent()
         try:
-            return self._runs.create(project.slug, number, provider="copilot-cli",
-                                     model=self._settings.coding_model or "CLI default",
+            return self._runs.create(project.slug, number, provider=agent.name, model=agent.model or CLI_DEFAULT,
                                      prompt_version=PROMPT_VERSION, trigger=trigger, issue_title=issue_title,
                                      kind=KIND_DEVELOPMENT)
         except DuplicateRunError as exc:
@@ -269,7 +284,7 @@ class DevelopmentService:
         run = self._create_run(project, number, proposal.issue_title, "manual")
         self._store.create(run.id, proposal_id=proposal.proposal_id, approval_hash=view.approval_hash,
                            approval_comment_url=view.decision.comment_url, base_branch=project.dev_branch,
-                           run_dir=str(self._workspace.run_dir(run.id)), requested_model=self._settings.coding_model)
+                           run_dir=str(self._workspace.run_dir(run.id)), requested_model=None if run.model == CLI_DEFAULT else run.model)
         log.info("Development run %d queued for an approved proposal", run.id,
                  extra={"run_id": run.id, "project": project.slug, "issue": number})
         return self._submit(run, project)
@@ -310,7 +325,7 @@ class DevelopmentService:
         run = self._create_run(project, previous.issue_number, proposal.issue_title, "feedback")
         self._store.create(run.id, proposal_id=proposal.proposal_id, approval_hash=record.approval_hash,
                            approval_comment_url=view.decision.comment_url, base_branch=record.base_branch,
-                           run_dir=str(self._workspace.run_dir(run.id)), requested_model=self._settings.coding_model,
+                           run_dir=str(self._workspace.run_dir(run.id)), requested_model=None if run.model == CLI_DEFAULT else run.model,
                            parent_run_id=run_id, feedback=feedback, feedback_round=record.feedback_round + 1,
                            base_sha=record.base_sha, branch=record.branch, worktree_path=record.worktree_path,
                            workspace_state="present")
@@ -345,9 +360,9 @@ class DevelopmentService:
             self._register_leftover_worktree(run, record)
         else:
             error = self._collect(run_id, progress.prepared, run_dir, error)
-        credits = [attempt.ai_credits for attempt in attempts if attempt.ai_credits is not None]
         models = sorted({model for attempt in attempts for model in attempt.models})
-        current = self._store.update(run_id, ai_credits=round(sum(credits), 4) if credits else None,
+        current = self._store.update(run_id, ai_credits=_total(attempt.ai_credits for attempt in attempts),
+                                     estimated_cost_usd=_total(attempt.estimated_cost_usd for attempt in attempts),
                                      models_used=models, agent_pid=None)
         if error is not None:
             return self._runs.fail(run_id, code=error.code, message=error.message, detail=error.detail,
@@ -358,13 +373,14 @@ class DevelopmentService:
     def _run_stages(self, run: RunRecord, record: DevelopmentRecord, project: ProjectConfig, run_dir: Path,
                     progress: _Progress) -> None:
         run_id = run.id
-        self._runs.advance(run_id, RunState.PREPARING_WORKSPACE, "Checking the Copilot CLI and the Issue")
+        agent = self._models.agent_for_run(run)
+        self._runs.advance(run_id, RunState.PREPARING_WORKSPACE, f"Checking {agent.info.label} and the Issue")
         profile = self.profile(project)
         if profile is None:
             raise DevelopmentError(f"Development supports Flutter projects only (stack: {project.stack}).",
                                    code="DEVELOPMENT_NOT_READY")
         run_dir.mkdir(parents=True, exist_ok=True)
-        self._store.update(run_id, cli_version=self._agent.version(run_dir))
+        self._store.update(run_id, cli_version=agent.version(run_dir))
         proposal = self._proposals.get(project.slug, record.proposal_id)
         issue = self._github.get_issue(project.repository, run.issue_number)
         if proposal is None or issue.state != "open" or issue.body_hash != proposal.issue_body_hash:
@@ -384,7 +400,7 @@ class DevelopmentService:
                               profile=profile, attached=images)
             (run_dir / "task.md").write_text(task, encoding="utf-8")
             prompt = task
-        self._agent_loop(run_id, prepared, profile, run_dir, prompt, images, progress.attempts)
+        self._agent_loop(run_id, agent, prepared, profile, run_dir, prompt, images, progress.attempts)
 
     def _download_images(self, run_id: int, issue, run_dir: Path) -> list[Path]:
         self._runs.set_progress(run_id, "Downloading the Issue images")
@@ -429,8 +445,8 @@ class DevelopmentService:
                                        feedback=record.feedback or "", round_number=record.feedback_round)
         return prepared, prompt, images
 
-    def _agent_loop(self, run_id: int, prepared: PreparedWorkspace, profile: StackProfile, run_dir: Path,
-                    first_prompt: str, images: list[Path], attempts: list[AgentAttempt]) -> None:
+    def _agent_loop(self, run_id: int, agent: CodingAgentRunner, prepared: PreparedWorkspace,
+                    profile: StackProfile, run_dir: Path, first_prompt: str, images: list[Path], attempts: list[AgentAttempt]) -> None:
         """Agent attempts in new sessions; after each one the Factory runs the checks itself. Failed checks start
         one more session with their output while attempts remain (the limit counts per run, so per feedback round)."""
         prompt = first_prompt
@@ -438,13 +454,14 @@ class DevelopmentService:
         for number in range(1, limit + 1):
             self._runs.advance(run_id, RunState.AGENT_RUNNING, f"Agent attempt {number} of {limit}")
             started = _utcnow()
-            result = self._agent.run(prompt, worktree=prepared.worktree, attempt_dir=run_dir / f"attempt-{number}",
+            result = agent.run(prompt, worktree=prepared.worktree, attempt_dir=run_dir / f"attempt-{number}",
                                      run_dir=run_dir, shell_tools=profile.shell_tools,
                                      timeout_s=self._settings.coding_timeout_s, attachments=images,
                                      on_start=lambda pid: self._store.update(run_id, agent_pid=pid))
             self._store.update(run_id, agent_pid=None)
             attempt = AgentAttempt(number=number, status=result.status, exit_code=result.process.exit_code,
                                    duration_ms=result.process.duration_ms, ai_credits=result.usage.ai_credits,
+                                   estimated_cost_usd=result.usage.estimated_cost_usd,
                                    models=result.usage.models, started_at=started, folder=f"attempt-{number}",
                                    retry_context=number > 1)
             attempts.append(attempt)
@@ -454,10 +471,11 @@ class DevelopmentService:
                                        f"{self._settings.coding_timeout_s} seconds; its process tree was stopped.",
                                        code="CODING_AGENT_TIMEOUT")
             if result.status == "error":
-                raise DevelopmentError(f"The Copilot CLI could not be started: {result.process.error}",
+                raise DevelopmentError(f"{agent.info.label} could not be started: {result.process.error}",
                                        code="CODING_AGENT_FAILED")
             if result.status != "completed":
-                raise DevelopmentError(f"Agent attempt {number} ended with exit code {result.process.exit_code}.",
+                outcome = f"ended with exit code {result.process.exit_code}" if result.process.exit_code else "failed"
+                raise DevelopmentError(f"Agent attempt {number} {outcome}.",
                                        code="CODING_AGENT_FAILED",
                                        detail=read_tail(run_dir / attempt.folder / "stderr.log", 3)[:300] or None)
             head_problems = self._head_problems(prepared)
@@ -569,7 +587,8 @@ class DevelopmentService:
             count += 1
             if record.agent_pid and self._is_alive(record.agent_pid):
                 message = (f"When the Factory restarted, a process with the agent's PID {record.agent_pid} was still "
-                           "running. The Factory did not stop it: check Task Manager for copilot.exe and end it if "
+                           "running. The Factory did not stop it: check Task Manager for "
+                           f"{agent_for_provider(run.provider).executable}.exe and end it if "
                            "it is still working in the worktree.")
                 self._store.add_warning(run.id, message)
                 log.warning("Development run %d: agent PID %d still alive after a restart", run.id, record.agent_pid,

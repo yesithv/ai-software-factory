@@ -1,8 +1,8 @@
 """Local process execution: argument lists only (shell=False), stdin input, log files, timeouts that kill the tree.
 
 `SubprocessRunner` is the only place that starts processes for development runs. Tests replace it with fakes;
-`ALLOWED_EXECUTABLES_FOR_TESTS` lets the offline test suite block real processes (so the Copilot CLI, which costs
-AI credits, can never start by accident).
+`ALLOWED_EXECUTABLES_FOR_TESTS` lets the offline test suite block real processes (so a coding agent, which costs
+money, can never start by accident).
 """
 
 from __future__ import annotations

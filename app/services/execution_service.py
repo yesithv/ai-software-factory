@@ -29,6 +29,7 @@ from ..schemas.issue import IssueSnapshot
 from ..schemas.project import ProjectConfig
 from .analysis_service import AnalysisService
 from .evidence_check_service import EvidenceCheckService
+from .stage_models import StageModels
 
 log = get_logger("execution")
 
@@ -36,13 +37,15 @@ log = get_logger("execution")
 class ExecutionService:
     def __init__(self, analysis: AnalysisService, runs: RunRepository, proposals: SqlProposalStore, *,
                  evidence: EvidenceCheckService | None = None, evidence_store: SqlEvidenceStore | None = None,
-                 github: GitHubReader | None = None) -> None:
+                 github: GitHubReader | None = None, models: StageModels | None = None) -> None:
+        """`models` gives the model of new runs and of each run; without it, `analysis` keeps its own."""
         self._analysis = analysis
         self._runs = runs
         self._proposals = proposals
         self._evidence = evidence
         self._evidence_store = evidence_store
         self._github = github
+        self._models = models
 
     @property
     def evidence_enabled(self) -> bool:
@@ -51,11 +54,12 @@ class ExecutionService:
     def create_run(self, project: ProjectConfig, number: int, *, trigger: str = "manual",
                    batch_id: str | None = None, issue_title: str | None = None,
                    kind: str = KIND_ANALYSIS) -> RunRecord:
+        llm = self._models.llm() if self._models else None
         return self._runs.create(
             project.slug,
             number,
-            provider=self._analysis.provider_name,
-            model=self._analysis.model,
+            provider=llm.provider_name if llm else self._analysis.provider_name,
+            model=llm.model if llm else self._analysis.model,
             prompt_version=EVIDENCE_PROMPT_VERSION if kind == KIND_EVIDENCE else PROMPT_VERSION,
             trigger=trigger,
             batch_id=batch_id,
@@ -74,7 +78,8 @@ class ExecutionService:
             return self._execute_evidence(run, project)
         context = {"run_id": run_id, "project": project.slug, "issue": run.issue_number}
         try:
-            outcome = self._analysis.analyze(
+            analysis = self._analysis.using(self._models.llm_for_run(run)) if self._models else self._analysis
+            outcome = analysis.analyze(
                 project, run.issue_number, progress=lambda message: self._runs.set_progress(run_id, message)
             )
             proposal = self._proposals.save(
@@ -108,7 +113,9 @@ class ExecutionService:
             return None
         context = {"run_id": run_id, "project": project.slug, "issue": issue.number, "stage": "evidence"}
         try:
-            check = self._evidence.run(
+            run = self._runs.get(run_id) if run_id else None
+            evidence = self._evidence.using(self._models.llm_for_run(run)) if self._models and run else self._evidence
+            check = evidence.run(
                 project, issue, proposal_id=proposal_id, run_id=run_id,
                 progress=(lambda message: self._runs.set_progress(run_id, message)) if run_id else None,
             )

@@ -65,10 +65,10 @@ def create_app(
     _register_context(app)
 
     log.info(
-        "AI Software Factory %s initialized (GitHub access: %s, model: %s)",
+        "AI Software Factory %s initialized (GitHub access: %s, analysis model: %s)",
         __version__,
         app.extensions["factory"].github.auth_mode,
-        settings.ollama_model,
+        app.extensions["factory"].stage_models.llm().model,
     )
     return app
 

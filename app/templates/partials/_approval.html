@@ -42,8 +42,8 @@
     <input type="hidden" name="approval_hash" value="{{ approval.approval_hash }}">
     <button class="btn btn-primary btn-wrap" type="submit" data-busy-text="Verifying the approval on GitHub…">{{ ui.icon("spark") }}<span>Start Approved Development</span></button>
   </form>
-  <p class="small">The Factory first checks the approval on GitHub again (read-only). Then GitHub Copilot CLI works in an isolated worktree of <code>origin/{{ development.dev_branch }}</code>, and the Factory runs the project checks itself. Nothing is committed, pushed or published.</p>
-  <p class="muted small">Costs AI credits from your Copilot plan: at most {{ development.max_ai_credits }} per agent attempt, up to {{ development.max_attempts }} attempt{{ "" if development.max_attempts == 1 else "s" }}.</p>
+  <p class="small">The Factory first checks the approval on GitHub again (read-only). Then {{ development.agent.label }} works in an isolated worktree of <code>origin/{{ development.dev_branch }}</code>, and the Factory runs the project checks itself. Nothing is committed, pushed or published.</p>
+  <p class="muted small">{{ development.agent.cost_note }}. Limit: {{ development.limit_text }} per agent attempt, up to {{ development.max_attempts }} attempt{{ "" if development.max_attempts == 1 else "s" }}.</p>
   {% else %}
   <div class="approval-start">
     <button type="button" class="btn btn-primary btn-wrap" disabled aria-disabled="true" aria-describedby="start-blocked">Start Approved Development</button>
@@ -73,7 +73,7 @@
   {% else %}
   <p>{{ ui.run_state_badge(run) }} <a href="{{ url_for('runs.detail', run_id=run.id) }}">Execution #{{ run.id }}</a>
     <span class="muted small" title="{{ (run.finished_at or run.queued_at)|utc }}">{{ (run.finished_at or run.queued_at)|reltime }}</span>
-    {%- if view.record and view.record.ai_credits is not none %} · <span class="small">{{ view.record.ai_credits|round(2) }} AI credits</span>{% endif %}
+    {%- if view.record and view.record.cost_text %} · <span class="small">{{ view.record.cost_text }}</span>{% endif %}
     {%- if run.error_code %} · <code>{{ run.error_code }}</code>{% endif %}
     {%- if view.record and view.record.has_workspace %} · <span class="small">Workspace kept</span>{% endif %}
   </p>

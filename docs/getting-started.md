@@ -11,7 +11,9 @@
 | Ollama | recent | <https://ollama.com/download>, running on `http://127.0.0.1:11434` |
 | Model | `llama3.2:latest` | `ollama pull llama3.2` (about 2 GB) |
 | Git | 2.x | required for approved development (managed clone and worktrees); also used to version the Factory |
-| GitHub Copilot CLI | 1.0.129 tested | required for approved development: install it, run `copilot` once in a terminal and sign in with `/login`. Uses AI credits from your Copilot plan |
+| Coding agent | one of the two | required for approved development; choose it in **Settings → Models by stage** |
+| – Claude Code | 2.1.248+ | `winget install Anthropic.ClaudeCode` (or see <https://code.claude.com/docs/en/setup>), run `claude` once in a terminal and sign in with your Claude plan. Counts against the plan's usage limits. Needs Git for Windows (Git Bash) to run the project checks |
+| – GitHub Copilot CLI | 1.0.129 tested | install it, run `copilot` once in a terminal and sign in with `/login`. Uses AI credits from your Copilot plan |
 | Flutter SDK | 3.x on PATH | required to develop Flutter projects (the checks run `flutter pub get`, `flutter analyze` and `flutter test`) |
 | GitHub token | recommended | a **classic** personal access token with **only** `read:project`; anonymous access works for public repositories (60 requests per hour, 10 searches per minute) but has no Project status |
 | GitHub App | required for pull requests and promotions | your own App with Contents and Pull requests (Read and write), installed only on the managed repository; see [GitHub App setup](features/pull-requests.md#github-app-setup) |
@@ -33,16 +35,18 @@ Copy-Item .env.example .env
 ollama pull llama3.2
 ollama list          # llama3.2:latest must be listed
 
-# 4. For approved development: sign in to GitHub Copilot CLI once, and check the tools
-copilot              # then type /login, follow the browser sign-in, and /exit
-copilot --version
+# 4. For approved development: sign in to your coding agent once, and check the tools
+claude               # Claude Code: follow the browser sign-in, then /exit
+claude auth status   # "loggedIn": true
+# or, with GitHub Copilot CLI: copilot, then /login and /exit; copilot --version
 git --version
 flutter --version
 ```
 
 Run the `pip install` command again after you update the Factory, so that new dependencies are installed.
 
-The Factory never gives its own `GITHUB_TOKEN` to the Copilot CLI, so the CLI always uses this `/login`. Managed
+The Factory never gives its own `GITHUB_TOKEN` (or an `ANTHROPIC_API_KEY`) to the coding agent, so the CLI always uses this sign-in.
+Choose the provider and model of the analysis and of development in **Settings → Models by stage**. Managed
 clones and worktrees go to `FACTORY_WORKSPACES_DIR` (default: the folder `factory-workspaces` next to this
 repository); **Settings → Development readiness** shows whether everything was found.
 
@@ -77,7 +81,7 @@ and press `F5` with the **AI Software Factory** launch configuration. **Tests (o
 ## Database upgrades
 
 The database is `instance\factory.db`. When a newer Factory starts, it migrates an older database to the current
-schema version (7):
+schema version (9):
 
 | Step | Adds |
 |---|---|
@@ -87,6 +91,8 @@ schema version (7):
 | 4 → 5 | Feedback-round columns (`parent_run_id`, `feedback`, `feedback_round`) on `development_runs` |
 | 5 → 6 | The `pull_requests` table and the projects' `dev_site_url` column (filled for Run For Win) |
 | 6 → 7 | The `promotions` table and the projects' `stable_site_url` column (filled for Run For Win) |
+| 7 → 8 | The `estimated_cost_usd` column on `development_runs` (Claude Code) |
+| 8 → 9 | The `stage_models` table: the provider and model chosen for each stage |
 
 - Before changing anything, the Factory copies the database with SQLite's online backup API to
   `instance\backups\factory.v<old version>.<UTC timestamp>.db`. Backups are never deleted automatically.

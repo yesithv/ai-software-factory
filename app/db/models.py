@@ -206,6 +206,7 @@ class DevelopmentRunRow(Base):
     requested_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     models_used: Mapped[list] = mapped_column(JSON, default=list)
     ai_credits: Mapped[float | None] = mapped_column(Float, nullable=True)
+    estimated_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)  # schema v8 (Claude Code)
     attempts: Mapped[list] = mapped_column(JSON, default=list)
     checks: Mapped[list] = mapped_column(JSON, default=list)
     warnings: Mapped[list] = mapped_column(JSON, default=list)
@@ -352,6 +353,17 @@ class EvidenceCandidateRow(Base):
     quote_from_candidate: Mapped[str] = mapped_column(Text, default="")
     validation_flags: Mapped[list] = mapped_column(JSON, default=list)
     retrieved_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class StageModelRow(Base):
+    """The provider and model chosen in Settings for a stage (`analysis` or `development`)."""
+
+    __tablename__ = "stage_models"
+
+    stage: Mapped[str] = mapped_column(String(20), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(20))
+    model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
 
 class ApprovalDecisionRow(Base):

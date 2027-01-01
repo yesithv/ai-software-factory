@@ -18,7 +18,7 @@ from sqlalchemy.engine import Connection
 
 from ..logging_setup import get_logger
 from .models import (ApprovalDecisionRow, DevelopmentRunRow, EvidenceCandidateRow, EvidenceCheckRow, PromotionRow,
-                     PullRequestRow, RunRow, immutability_triggers)
+                     PullRequestRow, RunRow, StageModelRow, immutability_triggers)
 
 log = get_logger("db.migrations")
 
@@ -118,8 +118,20 @@ def migrate_6_to_7(connection: Connection) -> None:
                                        "AND stable_site_url IS NULL", (url, repository))
 
 
+def migrate_7_to_8(connection: Connection) -> None:
+    """Claude Code as a coding agent: its cost estimate, kept apart from the Copilot CLI's AI credits."""
+    if "estimated_cost_usd" not in _columns(connection, "development_runs"):
+        connection.exec_driver_sql("ALTER TABLE development_runs ADD COLUMN estimated_cost_usd FLOAT")
+
+
+def migrate_8_to_9(connection: Connection) -> None:
+    """The provider and model of each stage, chosen in Settings."""
+    StageModelRow.__table__.create(connection, checkfirst=True)
+
+
 MIGRATIONS: dict[int, Callable[[Connection], None]] = {2: migrate_1_to_2, 3: migrate_2_to_3, 4: migrate_3_to_4,
-                                                       5: migrate_4_to_5, 6: migrate_5_to_6, 7: migrate_6_to_7}
+                                                       5: migrate_4_to_5, 6: migrate_5_to_6, 7: migrate_6_to_7,
+                                                       8: migrate_7_to_8, 9: migrate_8_to_9}
 LATEST_VERSION = max(MIGRATIONS)
 
 

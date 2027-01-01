@@ -131,7 +131,7 @@ def test_settings_tests_ollama_connection(client, fake_llm):
     token = set_csrf(client)
     response = client.post("/settings/test-ollama", data={"csrf_token": token}, follow_redirects=True)
     assert "Connected (fake) with fake-model:1b." in response.get_data(as_text=True)
-    assert fake_llm.health_checks == 1
+    assert fake_llm.health_checks == 2  # the test itself, and the list of installed models on the page
 
 
 def test_settings_reports_missing_model_with_guidance(client, fake_llm):
@@ -159,7 +159,7 @@ def test_dashboard_survives_a_failing_health_check(client, fake_llm):
     fake_llm.check_health = broken
     response = client.get("/")
     assert response.status_code == 200
-    assert "The model server check failed (RuntimeError)." in response.get_data(as_text=True)
+    assert "The model check failed (RuntimeError)." in response.get_data(as_text=True)
 
 
 def test_constraint_conflicts_are_shown_apart_from_the_proposal(client, fake_llm):
