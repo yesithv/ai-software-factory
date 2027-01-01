@@ -13,8 +13,8 @@ for Run For Win). The [promotion](promotion.md) adds one more pull request. The 
    the App is configured); otherwise it stays disabled with the reason.
 2. The **preview** (GitHub is only read) verifies the approval again (*Approved*, not *Stale* or *Superseded*,
    same hash), that no pull request exists for `<owner>:factory/issue-<n>-<hash8>` (one found is recorded and
-   shown instead) and that the branch does not exist on GitHub (if it does without a pull request, delete it on
-   GitHub), and checks pull request readiness. It shows the base and head branches, the run's base commit (use
+   shown instead) and that the branch does not exist on GitHub (or see
+   [Resume an interrupted pull request](#resume-an-interrupted-pull-request)), and checks pull request readiness. It shows the base and head branches, the run's base commit (use
    GitHub's *Update branch* if the base branch moved), the bot identity, the title, the description, the changed
    files, the commit message and the exact writes: *Push branch* and *Open a pull request to `dev`*.
 3. **Push branch and open pull request** checks everything again (one lock per run; a second click returns the
@@ -33,11 +33,22 @@ for Run For Win). The [promotion](promotion.md) adds one more pull request. The 
      no hooks), never in argv, a remote URL or `.git/config`;
    - opens the pull request to `dev` (not a draft) using the repository-scoped installation token. It removes the
      temporary worktree and local branch even if the request fails, and clears any crash leftovers before retrying.
-     If the push succeeded but no pull request opened, delete the remote branch on GitHub before retrying.
+     If the push succeeded but no pull request opened, click **Open pull request** again.
 4. The run page and the Issue page show the **pull request card**: number and link, state, head SHA, the check runs
    of the head commit and **Refresh status** (GET only). After you merge on GitHub it shows **Merged into dev**
    with the project's **Dev site URL** and the repository's Actions page. The Issue stays open; the
    [promotion](promotion.md) to `main` closes it.
+
+## Resume an interrupted pull request
+
+If the Factory stops, or GitHub returns an error, after the push and before the pull request opens, click **Open pull
+request** again. When the branch on GitHub is exactly the commit that the Factory recorded for the same run (same
+approval hash, base branch, base commit and diff), the preview says *Exactly 1 write*: the Factory checks the approval
+again and opens the pull request without another push.
+
+Any other commit on that branch is refused, for example when somebody added a commit or another run pushed it. Check
+what it contains, and delete the branch on GitHub only if you do not need it: the Factory never deletes a remote
+branch and never pushes with `--force`.
 
 ## Pull request content
 

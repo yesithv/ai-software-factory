@@ -235,7 +235,7 @@ class FakeGitHubReader:
 
     def branch_sha(self, repository: str, branch: str) -> str | None:
         self.calls.append(("branch_sha", repository, branch))
-        return self.branch_shas.get(branch)
+        return self.branch_shas.get(branch) or ("f" * 40 if branch in self.remote_branches else None)
 
     def compare(self, repository: str, base: str, head: str) -> CompareResult:
         self.calls.append(("compare", repository, f"{base}...{head}"))
