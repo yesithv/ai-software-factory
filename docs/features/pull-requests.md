@@ -14,8 +14,8 @@ for Run For Win). The [promotion](promotion.md) adds one more pull request. The 
 2. The **preview** (GitHub is only read) verifies the approval again (*Approved*, not *Stale* or *Superseded*,
    same hash), that no pull request exists for `<owner>:factory/issue-<n>-<hash8>` (one found is recorded and
    shown instead) and that the branch does not exist on GitHub (or see
-   [Resume an interrupted pull request](#resume-an-interrupted-pull-request)), and checks pull request readiness. It shows the base and head branches, the run's base commit (use
-   GitHub's *Update branch* if the base branch moved), the bot identity, the title, the description, the changed
+   [Resume an interrupted pull request](#resume-an-interrupted-pull-request)), and checks pull request readiness. It shows the base and head branches, the run's base commit, how
+   many commits the base branch moved since (then use GitHub's *Update branch*), the bot identity, the title, the description, the changed
    files, the commit message and the exact writes: *Push branch* and *Open a pull request to `dev`*.
 3. **Push branch and open pull request** checks everything again (one lock per run; a second click returns the
    same pull request) and, within `FACTORY_PR_TIMEOUT_SECONDS`:

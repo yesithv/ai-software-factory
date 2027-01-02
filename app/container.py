@@ -31,7 +31,7 @@ from .services.approval_service import ApprovalService
 from .services.development.checks import CheckRunner
 from .services.development.git import GitClient
 from .services.development.images import ImageDownloader
-from .services.development.process import ProcessRunner, SubprocessRunner, pid_alive
+from .services.development.process import ProcessRunner, SubprocessRunner, pid_alive, process_name
 from .services.development.readiness import ReadinessProbe
 from .services.development.service import DevelopmentService
 from .services.development.workspace import WorkspaceManager, github_clone_url
@@ -104,6 +104,7 @@ def build_services(
     image_transport: httpx.BaseTransport | None = None,
     clone_url: Callable[[str], str] = github_clone_url,
     is_alive: Callable[[int | None], bool] = pid_alive,
+    process_name: Callable[[int], str | None] = process_name,
     github_writer: GitHubWriter | None = None,
 ) -> Services:
     github = github_reader or GitHubRestReader(
@@ -148,7 +149,8 @@ def build_services(
     approvals = ApprovalService(github, proposals, SqlApprovalStore(db), approver=settings.approver_login)
     development, development_store, images = _build_development(
         settings, db, runs, proposals, approvals, github, process_runner=process_runner, models=stage_models,
-        image_transport=image_transport, clone_url=clone_url, is_alive=is_alive)
+        image_transport=image_transport, clone_url=clone_url, is_alive=is_alive,
+        process_name=process_name)
     development.recover_interrupted()  # before the runs are marked interrupted, so live agent PIDs are reported
     execution.recover_interrupted()
     writer = github_writer or GitHubAppWriter(
@@ -207,8 +209,9 @@ def build_services(
 def _build_development(settings: Settings, db: Database, runs: RunRepository, proposals: SqlProposalStore,
                        approvals: ApprovalService, github: GitHubReader, *, process_runner: ProcessRunner, models: StageModels,
                        image_transport: httpx.BaseTransport | None, clone_url: Callable[[str], str],
-                       is_alive: Callable[[int | None], bool]) -> tuple[DevelopmentService, SqlDevelopmentStore,
-                                                                        ImageDownloader]:
+                       is_alive: Callable[[int | None], bool],
+                       process_name: Callable[[int], str | None]) -> tuple[DevelopmentService, SqlDevelopmentStore,
+                                                                           ImageDownloader]:
     git = GitClient(process_runner)
     workspace = WorkspaceManager(settings.workspaces_dir, git, clone_url=clone_url)
     images = ImageDownloader(verify=build_ssl_context(settings.ca_bundle), transport=image_transport)
@@ -217,7 +220,7 @@ def _build_development(settings: Settings, db: Database, runs: RunRepository, pr
         settings=settings, runs=runs, store=store, proposals=proposals, approvals=approvals, github=github,
         workspace=workspace, models=models, checks=CheckRunner(process_runner, timeout_s=settings.check_timeout_s),
         images=images, readiness=ReadinessProbe(process_runner, agent=models.agent, git=git, workspace=workspace),
-        is_alive=is_alive)
+        is_alive=is_alive, process_name=process_name)
     return development, store, images
 
 

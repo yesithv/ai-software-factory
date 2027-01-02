@@ -41,7 +41,7 @@ from ..worker import AnalysisWorker, QueueFullError
 from .checks import RETRY_TAIL_LINES, CheckRunner, StackProfile, profile_for, read_tail
 from .guards import result_warnings, scope_violations, secret_findings
 from .images import ImageDownloader
-from .process import pid_alive
+from .process import pid_alive, process_name
 from .readiness import Readiness, ReadinessProbe
 from .workspace import PreparedWorkspace, WorkspaceManager, branch_name
 
@@ -126,11 +126,21 @@ class _Progress:
     attempts: list[AgentAttempt] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class LiveAgent:
+    """An agent process that outlived the Factory process that started it."""
+
+    run_id: int
+    worktree_path: str | None
+    message: str
+
+
 class DevelopmentService:
     def __init__(self, *, settings: Settings, runs: RunRepository, store: SqlDevelopmentStore,
                  proposals: SqlProposalStore, approvals: ApprovalService, github: GitHubReader,
                  workspace: WorkspaceManager, models: StageModels, checks: CheckRunner, images: ImageDownloader,
-                 readiness: ReadinessProbe, is_alive: Callable[[int | None], bool] = pid_alive) -> None:
+                 readiness: ReadinessProbe, is_alive: Callable[[int | None], bool] = pid_alive,
+                 process_name: Callable[[int], str | None] = process_name) -> None:
         self._settings = settings
         self._runs = runs
         self._store = store
@@ -143,6 +153,7 @@ class DevelopmentService:
         self._images = images
         self._readiness = readiness
         self._is_alive = is_alive
+        self._process_name = process_name
         self._worker: AnalysisWorker | None = None
 
     def attach_worker(self, worker: AnalysisWorker) -> None:
@@ -208,6 +219,36 @@ class DevelopmentService:
                                 agent=self._models.agent().info, limit_text=self._models.agent().limit_text,
                                 max_attempts=self._settings.coding_max_attempts, dev_branch=project.dev_branch)
 
+    def _agent_process(self, pid: int, provider: str) -> str | None:
+        """The name of the process with an agent's recorded PID while that agent can still be running, or None.
+        Windows reuses PIDs, so a process with another name is another program. An unreadable name counts as the
+        agent (fail closed)."""
+        if not self._is_alive(pid):
+            return None
+        executable = agent_for_provider(provider).executable
+        name = self._process_name(pid)
+        if name is None:
+            return f"{executable}.exe"
+        # An agent installed with npm runs as cmd.exe or node.exe.
+        return name if name.lower().removesuffix(".exe") in {executable, "node", "cmd"} else None
+
+    def live_agent(self) -> LiveAgent | None:
+        """The agent of an interrupted run that is still working, or None. The Factory
+        never kills it. A PID whose process ended is forgotten, so a later program with that PID blocks nothing."""
+        for issue_number, provider, record in self._store.with_agent_pid():
+            name = self._agent_process(record.agent_pid or 0, provider)
+            if name is not None:
+                return LiveAgent(record.run_id, record.worktree_path, (
+                    f"The agent of execution #{record.run_id} (Issue #{issue_number}) is still running: {name}, PID "
+                    f"{record.agent_pid}. Wait for it to finish, or end that process in Task Manager (Details tab)."))
+            self._store.update(record.run_id, agent_pid=None)
+        return None
+
+    def _ensure_no_live_agent(self) -> None:
+        live = self.live_agent()
+        if live is not None:
+            raise DevelopmentError(live.message, code="AGENT_STILL_RUNNING")
+
     def blocker(self, project: ProjectConfig, number: int) -> tuple[str, int] | None:
         """Why a new development run cannot start now (besides readiness and approval), with the run to open."""
         active = self._runs.active_development()
@@ -216,6 +257,9 @@ class DevelopmentService:
                 else f"Issue #{active.issue_number}"
             return (f"Execution #{active.id} for {where} is in progress. Only one development run can run at a "
                     "time.", active.id)
+        live = self.live_agent()
+        if live is not None:
+            return live.message, live.run_id
         leftover = self._store.with_workspace(project.slug, number)
         if leftover:
             return (f"The workspace of execution #{leftover[0].run_id} still exists. Discard it before starting "
@@ -276,6 +320,8 @@ class DevelopmentService:
 
     def start(self, project: ProjectConfig, number: int, approval_hash: str) -> RunRecord:
         self._ensure_ready(project)
+        if self._runs.active_development() is None:
+            self._ensure_no_live_agent()
         blocked = self.blocker(project, number)
         if blocked is not None:
             code = "DEVELOPMENT_BUSY" if self._runs.active_development() else "WORKSPACE_EXISTS"
@@ -296,6 +342,9 @@ class DevelopmentService:
         if active is not None:
             return (f"Execution #{active.id} (Issue #{active.issue_number}) is in progress. Only one development run "
                     "can run at a time.")
+        live = self.live_agent()
+        if live is not None:
+            return live.message
         if not record.worktree_path or not Path(record.worktree_path).is_dir():
             return "The worktree folder no longer exists. Discard the workspace and start again from the Issue."
         return None
@@ -316,6 +365,8 @@ class DevelopmentService:
         if not record.has_workspace or not record.base_sha or not record.branch:
             raise InputError(f"Execution #{run_id} has no workspace to continue (it was discarded or continued "
                              "by a later run).")
+        if self._runs.active_development() is None:
+            self._ensure_no_live_agent()
         blocked = self.feedback_blocker(previous, record)
         if blocked is not None:
             busy = self._runs.active_development() is not None
@@ -572,6 +623,9 @@ class DevelopmentService:
             return record, "already"
         if record.workspace_state != "present" or not record.worktree_path:
             raise InputError(f"Execution #{run_id} has no workspace to discard.")
+        live = self.live_agent()
+        if live is not None and live.run_id == run_id:
+            raise DevelopmentError(live.message, code="AGENT_STILL_RUNNING")
         outcome = self._workspace.discard(run.repository, Path(record.worktree_path), record.branch)
         log.info("Development run %d: workspace discarded (%s)", run_id, outcome, extra={"run_id": run_id})
         return self._store.update(run_id, workspace_state="discarded", agent_pid=None), outcome
@@ -585,11 +639,11 @@ class DevelopmentService:
             if record is None:
                 continue
             count += 1
-            if record.agent_pid and self._is_alive(record.agent_pid):
-                message = (f"When the Factory restarted, a process with the agent's PID {record.agent_pid} was still "
-                           "running. The Factory did not stop it: check Task Manager for "
-                           f"{agent_for_provider(run.provider).executable}.exe and end it if "
-                           "it is still working in the worktree.")
+            name = self._agent_process(record.agent_pid, run.provider) if record.agent_pid else None
+            if name is not None:
+                message = (f"When the Factory restarted, the agent ({name}) with PID {record.agent_pid} was still "
+                           "running. The Factory did not stop it. Until it ends, this workspace cannot be discarded "
+                           "and no development can start: wait for it, or end it in Task Manager.")
                 self._store.add_warning(run.id, message)
                 log.warning("Development run %d: agent PID %d still alive after a restart", run.id, record.agent_pid,
                             extra={"run_id": run.id})

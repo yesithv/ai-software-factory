@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -30,7 +31,7 @@ from app.services.development.env import scrubbed_environment
 from app.services.development.git import GitClient, ensure_allowed_git
 from app.services.development.guards import result_warnings, scope_violations, secret_findings
 from app.services.development.images import ImageDownloader, extract_image_urls, is_allowed_image_url
-from app.services.development.process import ProcessResult, SubprocessRunner, kill_process_tree, pid_alive
+from app.services.development.process import ProcessResult, SubprocessRunner, kill_process_tree, pid_alive, process_name
 from app.services.development.workspace import WorkspaceManager
 from tests.conftest import FakeProcessRunner, analyze, make_comment, make_issue, set_csrf
 from tests.test_ui_language import assert_english, visible_text
@@ -746,12 +747,12 @@ def test_restart_reports_a_live_agent_pid_and_keeps_the_worktree(settings, fake_
     services.close()
 
     second = create_app(settings, github_reader=fake_github, llm_provider=fake_llm, process_runner=fake_processes,
-                        is_alive=lambda pid: pid == 4321)
+                        is_alive=lambda pid: pid == 4321, process_name=lambda pid: "copilot.exe")
     try:
         interrupted = svc(second).runs.get(run.id)
         record = svc(second).development.record(run.id)
         assert (interrupted.state, interrupted.error_code) == (RunState.INTERRUPTED, "INTERRUPTED_BY_RESTART")
-        assert any("PID 4321 was still running" in warning for warning in record.warnings)
+        assert any("(copilot.exe) with PID 4321 was still running" in warning for warning in record.warnings)
         assert any("kept for inspection" in warning for warning in record.warnings)
         assert record.workspace_state == "present"
     finally:
@@ -951,7 +952,7 @@ def test_a_feedback_round_has_its_own_attempt_limit_and_retry(dev_app, fake_gith
 
 
 # ---------------------------------------------------------------- roadmap phase 1: interruptions and failures
-# A strict xfail documents a gap listed in docs/ACCEPTANCE_V1_PHASE_1.md (see also tests/test_pull_request.py).
+# The evidence for docs/ACCEPTANCE_V1_PHASE_1.md (see also tests/test_pull_request.py).
 
 
 @pytest.fixture
@@ -974,9 +975,11 @@ def interrupted_with_live_agent(dev_app, settings, fake_github, fake_llm, origin
                                       base_sha=prepared.base_sha, worktree_path=str(prepared.worktree))
     services.close()
 
-    alive = {4321}
+    alive, names = {4321}, {4321: "copilot.exe"}
     second = create_app(settings, github_reader=fake_github, llm_provider=fake_llm, process_runner=HybridRunner(),
-                        clone_url=lambda repository: str(origin), is_alive=lambda pid: pid in alive)
+                        clone_url=lambda repository: str(origin), is_alive=lambda pid: pid in alive,
+                        process_name=names.get)
+    second.config["process_names"] = names
     yield second, run.id, alive
     svc(second).close()
 
@@ -1003,25 +1006,51 @@ def test_an_interrupted_run_can_be_discarded_and_started_again(interrupted_with_
     assert again.id != run_id and again.state == RunState.QUEUED
 
 
-@pytest.mark.xfail(strict=True, reason="Phase 1 gap G4 (TD-34): a live agent of an interrupted run does not block "
-                                       "discarding its workspace")
 @pytest.mark.local_processes("git")
 def test_a_workspace_is_not_discarded_while_its_agent_is_alive(interrupted_with_live_agent):
     app, run_id, _ = interrupted_with_live_agent
-    discard_workspace(app.test_client(), run_id)
-    assert svc(app).development.record(run_id).workspace_state == "present"
+    html = discard_workspace(app.test_client(), run_id)
+    assert "is still running: copilot.exe, PID 4321" in html and "The Factory never ends it for you" in html
+    record = svc(app).development.record(run_id)
+    assert record.workspace_state == "present" and Path(record.worktree_path).is_dir()
 
 
-@pytest.mark.xfail(strict=True, reason="Phase 1 gap G4 (TD-34): a live agent of an interrupted run does not block a "
-                                       "development run of another Issue")
 @pytest.mark.local_processes("git")
 def test_another_issue_does_not_start_while_an_interrupted_agent_is_alive(interrupted_with_live_agent, fake_github):
     app, run_id, _ = interrupted_with_live_agent
     fake_github.issues.append(make_issue(85, "Another issue", "Replace lateral obstacles with jump obstacles."))
     client = app.test_client()
     ref = approve(client, app, fake_github, 85)
-    start(client, 85, ref.approval_hash)
+    page = client.get("/issues/85").get_data(as_text=True)
+    assert f"The agent of execution #{run_id} (Issue #84) is still running" in page and "Open execution" in page
+    assert "is still running: copilot.exe, PID 4321" in start(client, 85, ref.approval_hash).get_data(as_text=True)
     assert [run.id for run in development_runs(app)] == [run_id]
+
+
+@pytest.mark.local_processes("git")
+@pytest.mark.parametrize("name,blocks", [("node.exe", True), (None, True), ("Spotify.exe", False)],
+                         ids=["npm-install", "unreadable", "another-program"])
+def test_only_a_process_that_can_be_the_agent_blocks(interrupted_with_live_agent, name, blocks):
+    app, run_id, alive = interrupted_with_live_agent
+    app.config["process_names"][4321] = name
+    html = discard_workspace(app.test_client(), run_id)
+    assert ("is still running" in html) == blocks and ("was discarded" in html) != blocks
+
+
+@pytest.mark.local_processes("git")
+def test_a_pid_whose_agent_ended_is_forgotten(interrupted_with_live_agent):
+    app, run_id, alive = interrupted_with_live_agent
+    development = svc(app).development
+    assert development.live_agent().run_id == run_id
+    alive.clear()
+    assert development.live_agent() is None and development.record(run_id).agent_pid is None
+    alive.add(4321)  # another process with the same PID starts later
+    assert development.live_agent() is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Process names are read with the Windows API")
+def test_the_name_of_a_running_process_is_read_on_windows():
+    assert process_name(os.getpid()).lower().endswith(".exe") and process_name(0) is None
 
 
 @pytest.mark.local_processes("git")

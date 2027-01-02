@@ -135,7 +135,7 @@ def pull_request_preview(run_id: int):
         return redirect(url_for("runs.detail", run_id=run_id, _anchor="pull-request"))
     if plan.existing is not None:
         flash(f"Pull request #{plan.existing.number} already exists on GitHub for {plan.branch}. It was recorded and "
-              "is shown below; nothing was pushed.", "info")
+              "is shown below; this request pushed nothing.", "info")
         return redirect(url_for("runs.detail", run_id=run_id, _anchor="pull-request"))
     return render_template("pull_request_preview.html", run=run, plan=plan, project=project,
                            timeout_s=services().settings.pr_timeout_s)

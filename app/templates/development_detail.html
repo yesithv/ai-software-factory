@@ -61,7 +61,7 @@
   {% if pull_request %}
   <p><strong>Published for review.</strong> The change was pushed as <code>{{ pull_request.branch }}</code> and is in <a href="#pull-request">pull request #{{ pull_request.number }}</a> to <code>{{ pull_request.base_branch }}</code>. Review and merge it on GitHub; the Factory never merges.</p>
   {% else %}
-  <p><strong>Ready for your review.</strong> The project checks passed when the Factory ran them itself. The changes are left uncommitted in the worktree; nothing was pushed or published until you open the pull request below.</p>
+  <p><strong>Ready for your review.</strong> The project checks passed when the Factory ran them itself. The changes are left uncommitted in the worktree. {% if pr_failed_run %}An attempt to open the pull request did not finish, so its branch may already be on GitHub.{% else %}Nothing is pushed or published until you open the pull request below.{% endif %}</p>
   {% endif %}
 </div>
 {% endif %}

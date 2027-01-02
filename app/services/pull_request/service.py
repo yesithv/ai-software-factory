@@ -115,6 +115,8 @@ class PullRequestPlan:
     issue: IssueSnapshot | None = None
     content: PullRequestContent | None = None
     resume_sha: str | None = None  # the commit already on GitHub: open the pull request without a push
+    # Preview only: commits on the development branch after the run's base commit (None: GitHub could not tell).
+    base_moved_by: int | None = None
     warnings: list[str] = field(default_factory=list)
 
 
@@ -214,6 +216,9 @@ class PullRequestService:
         if developing is not None:
             return (f"Development run #{developing.id} for this Issue is in progress. Open the pull request when it "
                     "has finished."), refuse
+        live = self._development.live_agent()
+        if live is not None and live.worktree_path == record.worktree_path:  # an interrupted feedback round
+            return live.message, refuse
         config = self._readiness.config_problem()
         if config:
             return (f"The GitHub App is not configured: {config} See Settings → Pull request readiness.",
@@ -234,7 +239,20 @@ class PullRequestService:
         """Check every precondition (GitHub is only read) and build the pull request content. When GitHub already
         has a pull request for the branch, it is recorded and returned instead (idempotent)."""
         with self._hold(run_id):
-            return self._preview(project, run_id)
+            plan = self._preview(project, run_id)
+        if plan.existing is None:
+            plan.base_moved_by = self._base_moved_by(plan)
+        return plan
+
+    def _base_moved_by(self, plan: PullRequestPlan) -> int | None:
+        """Information for the owner only: a failed comparison never blocks the pull request."""
+        try:
+            return self._github.compare(plan.project.repository, plan.record.base_sha or "",
+                                        plan.record.base_branch).ahead_by
+        except GitHubError as exc:
+            log.warning("Could not compare the base commit with %s: %s", plan.record.base_branch, exc.message,
+                        extra={"run_id": plan.run.id})
+            return None
 
     def _preview(self, project: ProjectConfig, run_id: int) -> PullRequestPlan:
         run, record = self._load(project, run_id)

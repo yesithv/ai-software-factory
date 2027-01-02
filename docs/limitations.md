@@ -27,8 +27,8 @@
   Evidence Checks keep the raw model output they were built from (up to 20,000 characters), so results stay auditable.
 - Numbers written as words ("ten obstacles") are not detected by the number check.
 - The analysis queue is in memory. Runs queued at shutdown become *Interrupted* (never silently lost). A development
-  run interrupted by a restart keeps its worktree; a coding agent process that is still alive is reported on the run,
-  never killed.
+  run interrupted by a restart keeps its worktree; a coding agent process that is still alive is never killed, but
+  its workspace cannot be discarded and no development starts until it ends.
 - One Factory process per database. Projects can be added and edited, but not deleted, from the UI.
 - Approved development supports Flutter projects only, one run at a time.
 - Pull requests start at the run's base commit (use *Update branch* on GitHub if `dev` moved), are not signed
