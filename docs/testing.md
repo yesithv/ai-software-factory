@@ -140,3 +140,20 @@ the Evidence Check scenarios (read-only GET requests):
 ```powershell
 .\.venv\Scripts\python.exe -m tests.regression.evidence_harness record-github
 ```
+
+## Compare another model with llama3.2
+
+This command asks Claude (or Copilot) the same analysis and Evidence Check scenarios and compares the answers with the
+recorded `llama3.2` ones:
+
+```powershell
+.\.venv\Scripts\python.exe -m tests.regression.compare_model claude sonnet
+```
+
+- It uses your own sign-in and your plan's usage: 14 short sessions without tools, each capped at an estimated $1. An
+  invalid answer is asked for once more. Add `--only run-for-win-84` to try a few scenarios first.
+- The text of the scenarios (recorded Run For Win Issues and synthetic ones) is sent to that provider.
+- It prints one line per scenario and a report: the quality checks each model missed, what is new or fixed, and the
+  seconds. The report and the raw answers are saved in a new temporary folder.
+- It only reads the baselines and refuses an output folder inside the repository. `llama3.2` is not run again, and
+  the prompts were written for it, so read the new misses before drawing a conclusion.
